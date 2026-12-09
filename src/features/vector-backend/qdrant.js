@@ -104,6 +104,59 @@ function _isTokenizerMismatch(errorBody) {
 }
 
 /**
+ * The Qdrant collections found this session to have no usable sparse index: one made dense-only, with no `text_sparse`
+ * slot, or one whose sparse index makes Qdrant panic on a hybrid read (the "OffsetZero" 500, which an empty sparse
+ * vector stored by an older VectFox can cause). Their hybrid queries are not sent again until the page reloads, so a
+ * search no longer sets off the same server error two or three times a reply: it goes straight to the fallback the
+ * failed request would have reached, with the same results.
+ */
+const _collectionsWithoutSparseIndex = new Set();
+
+/**
+ * Whether this session already found the collection's Qdrant collection to have no usable sparse index.
+ * @param {string} collectionId - As the caller names it
+ * @param {object} settings - VectFox settings
+ * @returns {boolean}
+ */
+function _hasNoSparseIndex(collectionId, settings) {
+    return _collectionsWithoutSparseIndex.has(qdrantTarget(collectionId, settings).collectionId);
+}
+
+/**
+ * Whether a failed hybrid request says its collection has no usable sparse index. Deliberately narrow, so a timeout or
+ * a 504 never turns hybrid search off for the session.
+ * @param {string} errorBody
+ * @returns {boolean}
+ */
+function _isSparseIndexUnusable(errorBody) {
+    const text = String(errorBody || '').toLowerCase();
+    return text.includes('text_sparse') || text.includes('not existing vector name') || text.includes('offsetzero');
+}
+
+/**
+ * Remembers a collection with no usable sparse index, and says so once.
+ * @param {string} collection - The Qdrant collection the request named
+ * @param {string} errorBody
+ */
+function _rememberNoSparseIndex(collection, errorBody) {
+    if (_collectionsWithoutSparseIndex.has(collection)) return;
+    _collectionsWithoutSparseIndex.add(collection);
+    log.warn(`[Qdrant] The collection ${collection} has no usable sparse index (Qdrant said: ${errorBody.slice(0, 200)}). `
+        + 'Its hybrid queries are not sent again until SillyTavern reloads; EventBase searches it with the vector search '
+        + 'and keyword scoring instead. Export and import it in the Database Browser, or vectorize it again, to rebuild its sparse index.');
+}
+
+/**
+ * The error a hybrid query of a collection with no usable sparse index throws without sending the request, so the
+ * caller's fallback runs as it would have after the failed request.
+ * @param {string} collection
+ * @returns {Error}
+ */
+function _noSparseIndexError(collection) {
+    return new Error(`[Qdrant] The hybrid query of ${collection} was not sent: it has no usable sparse index this session`);
+}
+
+/**
  * The message for an insert into a collection made with another CJK tokenizer than VectFox is set to, which
  * Similharity refuses, read from its error text, such as 'was built with "intl" but insert is using "jieba_tw"'.
  *
@@ -386,7 +439,7 @@ export class QdrantBackend extends VectorBackend {
                             metadata[TENANT_FIELD] = strippedCollectionId;
                         }
 
-                        return {
+                        const point = {
                             // The point ID, when the caller chose one (LoreBase's, a UUID per book and part); Similharity
                             // stores the point under its hash otherwise.
                             id: item.id,
@@ -395,8 +448,13 @@ export class QdrantBackend extends VectorBackend {
                             index: item.index,
                             vector: item.vector,
                             metadata,
-                            sparseVector: encodeSparseVector(textWithKeywords),
                         };
+                        // A text with no terms gets no sparse vector: an empty one can wedge Qdrant's sparse index, so
+                        // its scroll and hybrid reads fail with a server panic. A point without one is valid, and only
+                        // has no keyword match, which is right for a text with no terms.
+                        const sparseVector = encodeSparseVector(textWithKeywords);
+                        if (sparseVector.indices.length > 0) point.sparseVector = sparseVector;
+                        return point;
                     }),
                     source: settings.embedding_provider || 'transformers',
                     model: getModelFromSettings(settings),
@@ -871,6 +929,7 @@ export class QdrantBackend extends VectorBackend {
      */
     async hybridQueryCollections(collectionIds, searchText, topK, settings, queryVector, { signal = null } = {}) {
         const actualCollectionId = qdrantTarget(collectionIds[0], settings).collectionId;
+        if (_collectionsWithoutSparseIndex.has(actualCollectionId)) throw _noSparseIndexError(actualCollectionId);
         if (!(await settleTokenizerMismatch(settings, actualCollectionId))) {
             throw new Error(`The search of ${actualCollectionId} stopped: it was made with another CJK tokenizer than VectFox is set to.`);
         }
@@ -896,6 +955,7 @@ export class QdrantBackend extends VectorBackend {
         if (!response.ok) {
             const errorBody = await readErrorBody(response, '(no body)');
             if (_isDimensionMismatch(errorBody)) _warnDimensionMismatch(errorBody, actualCollectionId);
+            else if (_isSparseIndexUnusable(errorBody)) _rememberNoSparseIndex(actualCollectionId, errorBody);
             throw new Error(`[Qdrant] Hybrid query of ${collectionIds.length} collections in ${actualCollectionId} failed: ${response.status} ${response.statusText} - ${errorBody.slice(0, 500)}`);
         }
         const data = await response.json();
@@ -934,6 +994,8 @@ export class QdrantBackend extends VectorBackend {
             fusionMethod = 'rrf',
             rrfK = 60
         } = hybridOptions;
+        // Thrown like the failed request would be, so hybridSearch's fallback runs without sending it again.
+        if (_hasNoSparseIndex(collectionId, settings)) throw _noSparseIndexError(collectionId);
 
         const target = qdrantTarget(collectionId, settings);
         const actualCollectionId = target.collectionId;
@@ -1076,6 +1138,7 @@ export class QdrantBackend extends VectorBackend {
             return { hashes: [], metadata: [] };
         }
         log.warn(`[Qdrant timing] hybridQuery FAILED after ${failMs}ms (HTTP ${response.status}). Server said: ${errorBody.slice(0, 500)}`);
+        if (_isSparseIndexUnusable(errorBody)) _rememberNoSparseIndex(actualCollectionId, errorBody);
         throw new Error(`[Qdrant] Hybrid query failed for ${collectionId}: ${response.status} ${response.statusText} - ${errorBody.slice(0, 500)}`);
     }
 
@@ -1108,6 +1171,10 @@ export class QdrantBackend extends VectorBackend {
      * @returns {Promise<{hashes:number[], metadata:object[]}>}
      */
     async hybridQueryWithRerank(collectionId, searchText, topK, settings, rerankParams, hybridOptions = {}, queryVector = null, { signal = null } = {}) {
+        // The re-rank reads the sparse index too, so it goes straight to the fallback a failed request reaches.
+        if (_hasNoSparseIndex(collectionId, settings)) {
+            return this.hybridQuery(collectionId, searchText, topK, settings, hybridOptions, queryVector, { signal });
+        }
         const target = qdrantTarget(collectionId, settings);
         const actualCollectionId = target.collectionId;
 
@@ -1193,6 +1260,7 @@ export class QdrantBackend extends VectorBackend {
                 return { hashes: [], metadata: [] };
             }
             log.warn(`[Qdrant timing] hybrid+rerank FAILED after ${failMs}ms (HTTP ${response.status}), falling back to hybridQuery.${embedHint} Server said: ${errorBody.slice(0, 500)}`);
+            if (_isSparseIndexUnusable(errorBody)) _rememberNoSparseIndex(actualCollectionId, errorBody);
         } catch (error) {
             // A query its signal cancelled is over: no fallback request.
             if (signal?.aborted) throw error;

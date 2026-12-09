@@ -448,8 +448,10 @@ export async function insertChunksWithVectors(collectionId, chunks, settings, on
         // Qdrant's A3 hybrid path needs a sparse vector per point (text_sparse named slot), built as the live
         // insert builds it: from the text with its keywords appended, which replaces a suffix text read back
         // from a Qdrant collection already carries. The stored `text` is never changed here.
+        // A text with no terms gets none, as on the live insert: an empty sparse vector can wedge Qdrant's sparse index.
         if (backendName === 'qdrant') {
-            item.sparseVector = encodeSparseVector(textWithKeywordSuffix(item.text || '', item.metadata.keywords));
+            const sparseVector = encodeSparseVector(textWithKeywordSuffix(item.text || '', item.metadata.keywords));
+            if (sparseVector.indices.length > 0) item.sparseVector = sparseVector;
         }
         return item;
     });
