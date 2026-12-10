@@ -234,6 +234,7 @@ describe('the one read path', () => {
             'features/eventbase/eventbase-store.js': ['storyMessages'],
             'features/eventbase/eventbase-workflow.js': ['storyMessages'],
             'features/settings-panel/settings-panel.js': ['storyMessages'],
+            'features/settings-panel/autosync-start-point.js': ['storyMessages'],
             // The chat as the model reads it: the search text among it, a reply's and a search's outside one.
             'features/diagnostics/query-tester.js': ['chatMessages'],
             'features/eventbase/agentic-retrieval.js': ['chatMessages'],

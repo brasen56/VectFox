@@ -25,6 +25,7 @@ vi.mock('../src/shared/collection-ids.js', () => ({
     getChatUUID: () => 'resend-uuid', parseRegistryKey: (k) => ({ collectionId: k }),
     COLLECTION_PREFIXES: { VECTFOX_ARCHIVE_EVENT: 'vf_archiveevent_', VECTFOX_EVENTBASE: 'vf_eventbase_' },
     buildRegistryKey: (id) => `qdrant:${id}`, buildEventBaseCollectionId: () => 'vf_eventbase_resend', getRegistryBackend: () => 'qdrant',
+    parseCollectionId: () => ({ scope: 'chat' }),
 }));
 vi.mock('../src/features/collections/collection-loader.js', () => ({ getCollectionRegistry: () => [], registerCollection: vi.fn(), getCollectionListing: vi.fn() }));
 vi.mock('../src/features/vector-backend/vector-api.js', () => ({
@@ -85,7 +86,7 @@ vi.mock('../../../../textgen-settings.js', () => ({}));
 vi.mock('../../../../utils.js', () => ({}));
 
 const { runEventBaseIngestion, isChatFullyVectorized } = await import('../src/features/eventbase/eventbase-workflow.js');
-const { getUnfinishedWindowFingerprints, clearExtractionCaches, writeEventBaseProgress } = await import('../src/features/eventbase/eventbase-store.js');
+const { getUnfinishedWindowFingerprints, clearExtractionCaches, readEventBaseProgress, writeEventBaseProgress } = await import('../src/features/eventbase/eventbase-store.js');
 const { EventBaseFatalError, EventBaseExtractionError } = await import('../src/features/eventbase/eventbase-schema.js');
 
 const SETTINGS = { eventbase_window_size: 2, eventbase_window_overlap: 0, eventbase_min_importance_store: 1, eventbase_autosync_window_turns: 1 };
@@ -112,9 +113,9 @@ const manualRun = (messages, chatUUID, options = {}) => runEventBaseIngestion({
     collectionIdOverride: collectionIdOf(chatUUID), ...options,
 });
 
-const autoSyncRun = (messages, chatUUID) => runEventBaseIngestion({
+const autoSyncRun = (messages, chatUUID, options = {}) => runEventBaseIngestion({
     messages, chatUUID, settings: SETTINGS, isAutoSync: true, parallelWindows: 8,
-    collectionIdOverride: collectionIdOf(chatUUID), windowSizeOverride: WINDOW_SIZE, windowOverlapOverride: 0,
+    collectionIdOverride: collectionIdOf(chatUUID), windowSizeOverride: WINDOW_SIZE, windowOverlapOverride: 0, ...options,
 });
 
 const sendsOf = (windowStart) => state.sends.filter(start => start === windowStart).length;
@@ -460,6 +461,37 @@ describe('window re-send', () => {
     });
 
     describe('auto-sync', () => {
+        it('keeps a manual check pending after a failed window and retries it even when the last window succeeded', async () => {
+            const chatUUID = newChatUUID();
+            const registryKey = collectionKeyOf(chatUUID);
+            writeEventBaseProgress(registryKey, { autoSyncStartMarker: 4, autoSyncRecheckFrom: 4 });
+            state.failureFor = start => start === 4 ? extractionError() : null;
+            await autoSyncRun(buildChat(10), chatUUID);
+            expect(sendsOf(4)).toBe(3);
+            expect(readEventBaseProgress(registryKey).autoSyncRecheckFrom).toBe(4);
+
+            state.sends.length = 0;
+            state.failureFor = () => null;
+            await autoSyncRun(buildChat(10), chatUUID);
+            expect(state.sends).toEqual([4]);
+            expect(readEventBaseProgress(registryKey)).not.toHaveProperty('autoSyncRecheckFrom');
+        });
+
+        it('keeps a stopped manual check pending for the next auto-sync', async () => {
+            const chatUUID = newChatUUID();
+            const registryKey = collectionKeyOf(chatUUID);
+            const controller = new AbortController();
+            writeEventBaseProgress(registryKey, { autoSyncStartMarker: 4, autoSyncRecheckFrom: 4 });
+            state.failureFor = start => start === 4 ? extractionError() : null;
+            vi.mocked(globalThis.setTimeout).mockImplementation(() => {
+                controller.abort();
+                return 0;
+            });
+            await autoSyncRun(buildChat(10), chatUUID, { abortSignal: controller.signal });
+            expect(sendsOf(4)).toBe(1);
+            expect(readEventBaseProgress(registryKey).autoSyncRecheckFrom).toBe(4);
+        });
+
         it('keeps its quick exit until a new turn commits, then sends the window', async () => {
             const chatUUID = newChatUUID();
             state.failureFor = (start) => (start === 2 ? extractionError() : null);

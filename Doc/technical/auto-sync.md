@@ -41,6 +41,7 @@ The pointer is `eventbaseProgress` in `extension_settings.vectfox.collections[<r
 | `isTrimmed` | Set once a load of the collection's events trimmed off the record the windows they show. From then on, the record can't be read without them |
 | `unfinishedWindows` | The fingerprints of the windows that failed |
 | `autoSyncStartMarker` | The first message auto-sync reads, where its windows start ([Where auto-sync starts](#where-auto-sync-starts)) |
+| `autoSyncRecheckFrom` | A manually chosen start waiting for a content check; honored only while it equals `autoSyncStartMarker` |
 | `windowSize` | The window size Vectorize reads it with ([The window size a collection keeps](#the-window-size-a-collection-keeps)) |
 
 - **1 pair of functions** in [eventbase-store.js](../../src/features/eventbase/eventbase-store.js) reads and writes it: `readEventBaseProgress(registryKey)` and `writeEventBaseProgress(registryKey, parts)`, which merges inside `eventbaseProgress`, as `setCollectionMeta` replaces a record's fields whole. Every store function on this page that takes a `registryKey` reads or writes that collection's pointer. A run reads into its collection's key (`buildRegistryKey(collectionId, settings)`). The AutoSync page, Sync chat and ghosting read the pointer of the chat's collection in use (`status.registryKey`, `collectionInUse`).
@@ -157,6 +158,21 @@ The window record skips a window, of any size, once every message in it was read
 The start marker catches that. It's the first message auto-sync reads, and auto-sync's windows start right at it. So whatever window size stamped the marker, auto-sync never reads a message before it again, and never skips one after it.
 
 Like starting a fresh page in your notebook where you turned auto-sync on. Everything before that page is already written up, by whatever means.
+
+The **AutoSync** page also has **Auto-sync start point (message index)** for the collection in use. **Set start point**
+saves an exact zero-based index in the chat EventBase reads, expanding summaries when a registered message source still
+has their originals. **Use chat end** saves the current message count, so auto-sync reads only messages added after that.
+This is useful after InlineSummary Flatten removes originals and the stored tip, for example 9,330, is past a chat now
+holding 389 messages. Choose 389 to continue from now, or an earlier index to check a remaining stretch. The saved start
+is shown separately from the historical tip; setting it changes neither stored events nor what the window record says
+was read. It saves the position without starting extraction or switching auto-sync on.
+
+A manual start set while auto-sync is off is kept when it is enabled, without offering a catch-up from the historical
+tip. Changing the auto-sync window size also keeps a pending manual start, at its exact index. The next auto-sync checks
+every complete committed window from there against the content record, bypassing both the last-window quick exit and
+the positional tip fallback. A successful walk clears `autoSyncRecheckFrom`; a stop, a failed window, or no full window
+yet leaves it pending. Switching auto-sync off clears the marker and pending check as usual. Manual Sync chat and
+Vectorize Content still follow their own ranges and can read messages before this auto-sync start.
 
 <details>
 <summary>The functions</summary>

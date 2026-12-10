@@ -28,7 +28,7 @@ import { readStoryLanguage } from './story-language.js';
 import { hashSourceMessage, sourceMessageHashes } from './eventbase-message-hash.js';
 import { chatWindowsOf, windowsInStretch } from './eventbase-window-grid-core.js';
 import { generationRateLimiter, generationRateLimitSettings } from './generation-rate-limiter.js';
-import { insertEvents, isWindowAlreadyExtracted, markWindowExtracted, markWindowUnfinished, getUnfinishedWindowFingerprints, forgetUnfinishedWindowsNotInChat, windowFingerprintsOf, clearExtractionCaches, isLastWindowExtracted, getVectorizationTip, setVectorizationTip, ensureVectorizationTip, shouldUseTipFallback, createWindowReplacement, readEventBaseProgress, getAutoSyncMarker, capAutoSyncMarker, autoSyncFirstWindowStart, loadEventWindows, hasReadWindows } from './eventbase-store.js';
+import { insertEvents, isWindowAlreadyExtracted, markWindowExtracted, markWindowUnfinished, getUnfinishedWindowFingerprints, forgetUnfinishedWindowsNotInChat, windowFingerprintsOf, clearExtractionCaches, isLastWindowExtracted, getVectorizationTip, setVectorizationTip, ensureVectorizationTip, shouldUseTipFallback, createWindowReplacement, readEventBaseProgress, writeEventBaseProgress, getAutoSyncMarker, capAutoSyncMarker, autoSyncFirstWindowStart, loadEventWindows, hasReadWindows } from './eventbase-store.js';
 import { retrieveEventsForTurn } from './agentic-retrieval.js';
 import { collectionInUse, noCollectionInUseText, resolveEventBaseRunTarget, sharedCollectionsLockedHere, useChatCollection } from './eventbase-chat-collections.js';
 import { formatEventsForInjectionDetailed, formatStoryArcForInjection } from './eventbase-injection.js';
@@ -342,6 +342,8 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     // Auto-sync's windows start at its start marker and every step after it, so one starts exactly at the marker
     // whatever window size stamped it; every other run's start at the chat's first message.
     const firstWindowStart = isAutoSync ? autoSyncFirstWindowStart(registryKey, step) : 0;
+    const manualStart = readEventBaseProgress(registryKey).autoSyncRecheckFrom;
+    const shouldRecheckManualStart = isAutoSync && typeof manualStart === 'number' && manualStart === getAutoSyncMarker(registryKey);
 
     // A window holds a full windowSize of messages: the messages after the last full window wait until they fill one,
     // so a partial tail is not read, and its events stored, again on every auto-sync fire.
@@ -358,7 +360,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     // others, and ends when that one is read. A window behind it still unread (one that failed, or holds a message
     // edited since) waits for the run the next committed turn starts, or for a manual run when it lies before
     // auto-sync's start marker.
-    if (isAutoSync && isLastWindowExtracted(committedMessages, windowSize, step, registryKey, sourceMessageHashes, firstWindowStart)) {
+    if (isAutoSync && !shouldRecheckManualStart && isLastWindowExtracted(committedMessages, windowSize, step, registryKey, sourceMessageHashes, firstWindowStart)) {
         log.lifecycle(`[EventBase] Quick-exit: last committed window already extracted, nothing new`);
         return { eventsExtracted: 0, windowsProcessed: 0, windowsSkipped: 0 };
     }
@@ -472,7 +474,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     // The decision rule lives in shouldUseTipFallback() in eventbase-store.js — do
     // not inline the condition here.
     const useTipFallback = shouldUseTipFallback({
-        skipTipFallback: skipTipFallback || isReadingAgain,
+        skipTipFallback: skipTipFallback || isReadingAgain || shouldRecheckManualStart,
         hasCollection: !!collectionId,
         hasWindowRecord: hasReadWindows(registryKey) || getUnfinishedWindowFingerprints(registryKey, windowSize).size > 0,
     });
@@ -1208,6 +1210,13 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     if (!isReadingAgain && settings?.story_arc_mode_enabled && insertedEventIds.length > 0 && !abortSignal?.aborted) {
         const { linkNewStoryEvents } = await import('./story-arc-links.js');
         void linkNewStoryEvents({ collectionId, newEventIds: insertedEventIds, settings });
+    }
+
+    // Only retire the manual check after walking every window successfully. A stop or failure leaves it for
+    // the next run. Do not consume a start point changed while this run was in flight, or one with no full window yet.
+    if (shouldRecheckManualStart && windows.length > 0 && !abortSignal?.aborted && windowsTimedOut === 0 && windowsFailed === 0
+        && readEventBaseProgress(registryKey).autoSyncRecheckFrom === manualStart && getAutoSyncMarker(registryKey) === manualStart) {
+        writeEventBaseProgress(registryKey, { autoSyncRecheckFrom: undefined });
     }
 
     // Notify the UI so the AutoSync page's status can turn to Up to date.

@@ -14,7 +14,7 @@ import { progressTracker } from '../../shared/progress-tracker.js';
 import { describeRunEnd, describeRunSteps, settleWithinRun, startTimedRun } from '../../shared/timed-run.js';
 import { isBackendAvailable } from '../vector-backend/index.js';
 import { collectionInUse, showNoCollectionInUse } from './eventbase-chat-collections.js';
-import { pauseCollectionAutoSync } from './eventbase-store.js';
+import { pauseCollectionAutoSync, writeEventBaseProgress } from './eventbase-store.js';
 import {
     EVENT_WINDOWS_UNREAD, SLOW_EXTRACTION_ADVICE, countUnfinishedWindows, getAutoSyncWindowSize, notifyUnfinishedWindows,
     runEventBaseIngestion,
@@ -44,6 +44,29 @@ const TRIGGERS_WITHOUT_POPUP = new Set(['MESSAGE_SENT', BEFORE_REPLY_TRIGGER]);
  * @type {{ending: Promise<void>, run: import('../../shared/timed-run.js').TimedRun|null}|null}
  */
 let autoSyncRunGoingOn = null;
+
+/**
+ * Set where the open chat's collection starts auto-sync, in story-message coordinates (zero based).
+ * Keeps its events, window records and historical tip. The next run checks from here by content,
+ * even if its last window is already read or a historical tip would otherwise skip the stretch.
+ */
+export function setAutoSyncStartPoint(registryKey, startIndex, settings) {
+    const { collection } = collectionInUse(settings);
+    if (!getCurrentChatId() || !registryKey || collection?.registryKey !== registryKey) {
+        throw new Error('Choose the collection in use for the open chat before setting its auto-sync start point.');
+    }
+    if (autoSyncRunGoingOn) {
+        throw new Error('Wait for the current auto-sync to finish before changing its start point.');
+    }
+    const chatLength = storyMessages().length;
+    const marker = typeof startIndex === 'string' && startIndex.trim() !== '' ? Number(startIndex) : startIndex;
+    if (!Number.isSafeInteger(marker) || marker < 0 || marker > chatLength) {
+        throw new RangeError(`Start point must be a whole message index between 0 and ${chatLength}.`);
+    }
+    writeEventBaseProgress(registryKey, { autoSyncStartMarker: marker, autoSyncRecheckFrom: marker });
+    log.lifecycle(`[EventBase] Manual auto-sync start point: collection=${registryKey}, marker=${marker}, chatLength=${chatLength}`);
+    return marker;
+}
 
 /**
  * Auto-sync: runs EventBase over the open chat's new windows when the chat's collection in use (collectionInUse) has

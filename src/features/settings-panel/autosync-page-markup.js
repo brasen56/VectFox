@@ -11,7 +11,7 @@
  * ============================================================================
  */
 
-import { detail, field, fieldLabel, hint, input, notice, resultList, stack } from '../../shared/gui-dna/gui-dna-core.js';
+import { button, controlRow, detail, field, fieldLabel, hint, input, notice, resultList, stack } from '../../shared/gui-dna/gui-dna-core.js';
 import { cardHeader, sliderNumber, switchRow } from '../../shared/gui-dna/panel-page-genes.js';
 import { inUseSwitcherMarkup } from './in-use-switcher-markup.js';
 
@@ -27,6 +27,17 @@ function autoSyncCard() {
             <div id="VectFox_autosync_collection" class="vfx-span"></div>
             ${switchRow({ id: 'VectFox_autosync_enabled', title: 'Auto-sync this chat', description: 'Extracts events from new messages. The chat must be vectorized once first.', isSpan: true })}
             <div id="VectFox_autosync_status" class="vfx-span" aria-live="polite"></div>
+            <div id="VectFox_autosync_start_controls" class="vfx-field vfx-span"${HIDDEN}>
+                ${fieldLabel({ text: 'Auto-sync start point (message index)', forId: 'VectFox_autosync_start_point', hasHelp: true })}
+                ${controlRow([
+                    input({ id: 'VectFox_autosync_start_point', type: 'number', min: 0, step: 1 }),
+                    button({ text: 'Set start point', data: { 'autosync-set-start': '' } }),
+                    button({ text: 'Use chat end', data: { 'autosync-use-end': '' } }),
+                ])}
+                ${hint({ text: 'Skips messages before this index. Existing events stay stored.' })}
+                ${detail({ text: 'Counts from 0 in the chat VectFox reads, expanding summaries when their originals are available. Use chat end starts with messages added from now on. Manual Sync chat and Vectorize Content use their own ranges.' })}
+                <p id="VectFox_autosync_start_hint" class="vfx-hint" aria-live="polite"></p>
+            </div>
             ${field([
                 fieldLabel({ text: 'Auto-sync window', forId: 'VectFox_eventbase_autosync_window_turns' }),
                 sliderNumber({ id: 'VectFox_eventbase_autosync_window_turns', min: 1, max: 20, step: 1, title: 'Turns' }),

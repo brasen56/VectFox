@@ -34,6 +34,7 @@ import { drawerLauncherMarkup } from './drawer-launcher-markup.js';
 import { actionPageMarkup, masterSwitchPillsMarkup } from './action-page-markup.js';
 import { agentModePageMarkup } from './agentmode-page-markup.js';
 import { bindCollectionInUse } from './autosync-collection-in-use.js';
+import { bindAutoSyncStartPoint, refreshAutoSyncStartPoint } from './autosync-start-point.js';
 import { autoSyncCollectionMarkup, autoSyncPageMarkup, autoSyncStatusMarkup } from './autosync-page-markup.js';
 import { corePageMarkup } from './core-page-markup.js';
 import { chatHistoryPageMarkup } from './chathistory-page-markup.js';
@@ -279,6 +280,7 @@ export async function refreshAutoSyncCheckbox(settings) {
     // VectFox is turned back on.
     const isVectFoxOn = isVectFoxEnabled(settings);
     const status = await getChatAutoSyncStatus(settings, { shouldProbeBackend: isVectFoxOn });
+    refreshAutoSyncStartPoint(status);
     // Collection in use here, over the chat's own collections (§1.2 of vectfox-multi-collection-per-chat.md), the one in
     // use chosen as the route gives it: a status with a collection in use carries its registry key.
     $('#VectFox_autosync_collection').html(autoSyncCollectionMarkup(
@@ -377,6 +379,7 @@ function bindSettingsEvents(settings, callbacks) {
 
     // Auto-sync on or off for the open chat's collection.
     bindCollectionInUse(settings, refreshAutoSyncCheckbox);
+    bindAutoSyncStartPoint(settings, refreshAutoSyncCheckbox);
 
     // Initial state is set by refreshAutoSyncCheckbox() after chat loads
     $('#VectFox_autosync_enabled')
@@ -457,7 +460,7 @@ function bindSettingsEvents(settings, callbacks) {
                 // See InternalProject/Vectfox/plans/executed/autosync-backlog-catchup-on-enable.md.
                 let markerFloorOverride; // undefined → smart placement (catch up to tip)
                 try {
-                    const { FAR_BEHIND_WINDOW_COUNT, countWindowsBehind, getAutoSyncWindowSize, getVectorizationTip } = await import('../eventbase/index.js');
+                    const { FAR_BEHIND_WINDOW_COUNT, countWindowsBehind, getAutoSyncWindowSize, getVectorizationTip, readEventBaseProgress } = await import('../eventbase/index.js');
                     const chatMsgCount = typeof status.chatMessageCount === 'number'
                         ? status.chatMessageCount
                         : storyMessages().length;
@@ -470,7 +473,9 @@ function bindSettingsEvents(settings, callbacks) {
                     const pendingMsgs = Math.max(0, boundary - tip);
                     const pendingWindows = countWindowsBehind(boundary, tip, windowSize);
 
-                    if (pendingWindows >= FAR_BEHIND_WINDOW_COUNT) {
+                    const manualStart = readEventBaseProgress(lockKey).autoSyncRecheckFrom;
+                    const hasManualStart = typeof manualStart === 'number' && manualStart === status.markerValue;
+                    if (!hasManualStart && pendingWindows >= FAR_BEHIND_WINDOW_COUNT) {
                         const { choicePopup } = await import('../../sillytavern/popup.js');
                         const choice = await choicePopup([
                             { icon: 'fa-clock-rotate-left', text: 'Messages not vectorized yet:', name: String(pendingMsgs) },

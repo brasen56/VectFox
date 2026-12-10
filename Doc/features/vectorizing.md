@@ -63,6 +63,13 @@ Auto-sync waits for the latest turn to settle before it reads it. So a swipe or 
 
 **Toast on extraction** shows a toast each time auto-sync starts a window. **Progress window** shows the progress panel while it runs, which is off by default, so auto-sync stays quiet.
 
+If InlineSummary Flatten or deleted messages shortened the chat, **Auto-sync start point (message index)** on the
+**AutoSync** page lets you choose where its collection in use resumes. Enter a zero-based index and press **Set start
+point**, or press **Use chat end** to keep up only with messages added from now on. You can set it before turning
+auto-sync on. Existing events stay stored, and the saved start is shown separately from the historical vectorized
+count. A summary counts as its originals while a registered message source can supply them; after Flatten deletes
+them, it counts as the summary itself. Manual **Sync chat** and **Vectorize Content** use their own ranges.
+
 ## Reading part of a chat again
 
 2 people writing the same story on 2 branches. A stretch read with a bad model. A status panel the model took for story. Whatever it was, you can read just that part again.

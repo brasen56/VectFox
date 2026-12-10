@@ -102,7 +102,7 @@ vi.mock('../../../../textgen-settings.js', () => ({}));
 vi.mock('../../../../utils.js', () => ({}));
 
 const { isChatFullyVectorized, runEventBaseIngestion } = await import('../src/features/eventbase/eventbase-workflow.js');
-const { autoSyncFirstWindowStart, getAutoSyncMarker, stampAutoSyncMarker } = await import('../src/features/eventbase/eventbase-store.js');
+const { autoSyncFirstWindowStart, clearAutoSyncMarker, getAutoSyncMarker, getVectorizationTip, readEventBaseProgress, setVectorizationTip, stampAutoSyncMarker, writeEventBaseProgress } = await import('../src/features/eventbase/eventbase-store.js');
 const { extractEvents } = await import('../src/features/eventbase/eventbase-extractor.js');
 
 // Vectorize Content reads windows of 2. Auto-sync reads the AutoSync page's turns, two messages each, and holds back
@@ -208,5 +208,64 @@ describe('the auto-sync start marker\'s stamp', () => {
         // An empty collection starts from the chat's end the same way.
         expect(await stampAutoSyncMarker(registryKey, SETTINGS)).toBe(7);
         expect(getAutoSyncMarker(registryKey)).toBe(7);
+    });
+});
+
+describe('a manual start on a flattened chat', () => {
+    it('keeps the start set before enabling or changing turns, preserving the historical tip and other collections', async () => {
+        const registryKey = collectionKeyOf(newChatUUID());
+        const otherKey = collectionKeyOf(newChatUUID());
+        state.chat = story(0, 388);
+        writeEventBaseProgress(registryKey, { vectorizationTip: 9330, autoSyncStartMarker: 348, autoSyncRecheckFrom: 348 });
+        writeEventBaseProgress(otherKey, { autoSyncStartMarker: 20 });
+        expect(await stampAutoSyncMarker(registryKey, settingsAtTurns(3))).toBe(348);
+        expect(readEventBaseProgress(registryKey)).toMatchObject({ vectorizationTip: 9330, autoSyncRecheckFrom: 348 });
+        expect(getAutoSyncMarker(otherKey)).toBe(20);
+        clearAutoSyncMarker(registryKey);
+        expect(readEventBaseProgress(registryKey)).toEqual({ vectorizationTip: 9330 });
+    });
+
+    it('reads only from an exact odd start and keeps historical events and the high tip', async () => {
+        const chatUUID = newChatUUID();
+        const registryKey = collectionKeyOf(chatUUID);
+        await vectorize(story(0, 5), chatUUID);
+        const oldIds = state.points.map(point => point.metadata.event_id);
+        setVectorizationTip(registryKey, 9330);
+        writeEventBaseProgress(registryKey, { autoSyncStartMarker: 7, autoSyncRecheckFrom: 7 });
+        extractEvents.mockClear();
+        await autoSync(story(0, 12), chatUUID);
+        expect(windowsRead()).toEqual([['message 7', 'message 8'], ['message 9', 'message 10']]);
+        expect(getVectorizationTip(registryKey)).toBe(9330);
+        expect(state.points.map(point => point.metadata.event_id)).toEqual(expect.arrayContaining(oldIds));
+        expect(readEventBaseProgress(registryKey)).not.toHaveProperty('autoSyncRecheckFrom');
+        extractEvents.mockClear();
+        await autoSync(story(0, 14), chatUUID);
+        expect(windowsRead()).toEqual([['message 11', 'message 12']]);
+    });
+
+    it('checks an unread earlier window even when the last window is already read', async () => {
+        const chatUUID = newChatUUID();
+        const registryKey = collectionKeyOf(chatUUID);
+        await vectorize(story(6, 7), chatUUID);
+        writeEventBaseProgress(registryKey, { autoSyncStartMarker: 4, autoSyncRecheckFrom: 4 });
+        extractEvents.mockClear();
+        await autoSync(story(0, 9), chatUUID);
+        expect(windowsRead()).toEqual([['message 4', 'message 5']]);
+        expect(readEventBaseProgress(registryKey)).not.toHaveProperty('autoSyncRecheckFrom');
+    });
+
+    it('bypasses positional fallback when no content records exist and waits for a full window at the chat end', async () => {
+        const chatUUID = newChatUUID();
+        const registryKey = collectionKeyOf(chatUUID);
+        writeEventBaseProgress(registryKey, { vectorizationTip: 8, autoSyncStartMarker: 4, autoSyncRecheckFrom: 4 });
+        await autoSync(story(0, 9), chatUUID);
+        expect(windowsRead()).toEqual([['message 4', 'message 5'], ['message 6', 'message 7']]);
+        writeEventBaseProgress(registryKey, { autoSyncStartMarker: 11, autoSyncRecheckFrom: 11 });
+        extractEvents.mockClear();
+        await autoSync(story(0, 12), chatUUID);
+        expect(windowsRead()).toEqual([]);
+        expect(readEventBaseProgress(registryKey).autoSyncRecheckFrom).toBe(11);
+        await autoSync(story(0, 14), chatUUID);
+        expect(windowsRead()).toEqual([['message 11', 'message 12']]);
     });
 });

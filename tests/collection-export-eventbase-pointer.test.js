@@ -240,6 +240,14 @@ describe('an export carries the pointer, and its import carries on from it', () 
         expect(getVectorizationTip(IMPORTED_KEY)).toBeUndefined();
     });
 
+    it.each([30, 0, -1, '30', 29])('imports a pending manual check only when it matches the valid start: %s', async recheck => {
+        file.settings.eventbaseProgress.autoSyncRecheckFrom = recheck;
+        await importCollection(file, SETTINGS, { overwrite: true, forceReembed: true });
+        const progress = getCollectionMeta(IMPORTED_KEY).eventbaseProgress;
+        if (recheck === 30) expect(progress.autoSyncRecheckFrom).toBe(30);
+        else expect(progress).not.toHaveProperty('autoSyncRecheckFrom');
+    });
+
     it('leaves none after an import that is stopped, though the file holds one', async () => {
         insertVectorItems.mockRejectedValue(Object.assign(new Error('Import stopped by user'), { name: 'AbortError' }));
 

@@ -43,6 +43,7 @@ import { saveHiddenEntityNames } from './story-arc-entities.js';
 //   isTrimmed            — set once a trim left windows to the events: the record cannot be read without them
 //   unfinishedWindows    — the fingerprints of the windows that failed, sent again
 //   autoSyncStartMarker  — the first message auto-sync reads; its windows start there
+//   autoSyncRecheckFrom  — a manual start waiting for a content check, equal to its start marker
 //   windowSize           — the window size Vectorize read it with, which Catch up reads with too: set at
 //                          the chat's first read, by New collection and by Start over
 // Every function below that takes a registryKey reads or writes that collection's
@@ -83,7 +84,7 @@ const NO_WINDOWS = Object.freeze([]);
  * change it through writeEventBaseProgress.
  *
  * @param {string} registryKey - The collection's registry key ("backend:id")
- * @returns {{vectorizationTip?: number, extractedWindows?: string[], isTrimmed?: boolean, unfinishedWindows?: string[], autoSyncStartMarker?: number, windowSize?: number}}
+ * @returns {{vectorizationTip?: number, extractedWindows?: string[], isTrimmed?: boolean, unfinishedWindows?: string[], autoSyncStartMarker?: number, autoSyncRecheckFrom?: number, windowSize?: number}}
  */
 export function readEventBaseProgress(registryKey) {
     if (!registryKey) return {};
@@ -632,7 +633,7 @@ export function getAutoSyncMarker(registryKey) {
  * @param {string} registryKey - The collection's registry key ("backend:id")
  */
 export function clearAutoSyncMarker(registryKey) {
-    writeEventBaseProgress(registryKey, { autoSyncStartMarker: undefined });
+    writeEventBaseProgress(registryKey, { autoSyncStartMarker: undefined, autoSyncRecheckFrom: undefined });
 }
 
 /**
@@ -657,7 +658,7 @@ export function capAutoSyncMarker(registryKey, messages, { windowSize, step, has
     const earliestUnreadEnd = Math.max(0, messageCount - (windowSize + step - 1));
     let movedMarker = messageCount;
     while (movedMarker > earliestUnreadEnd && !isMessageKnown(hashFn(messages[movedMarker - 1]), isMessageRead)) movedMarker--;
-    writeEventBaseProgress(registryKey, { autoSyncStartMarker: movedMarker });
+    writeEventBaseProgress(registryKey, { autoSyncStartMarker: movedMarker, autoSyncRecheckFrom: undefined });
     log.lifecycle(`[EventBase] AutoSyncMarker ${marker} is past the chat's ${messageCount} messages: moved to ${movedMarker}`);
     return movedMarker;
 }
@@ -707,9 +708,17 @@ export async function stampAutoSyncMarker(registryKey, settings, options = {}) {
 
     // Explicit "from now on" — skip the coverage scan entirely.
     if (options.floor === 'chatLength') {
-        writeEventBaseProgress(registryKey, { autoSyncStartMarker: chatLength });
+        writeEventBaseProgress(registryKey, { autoSyncStartMarker: chatLength, autoSyncRecheckFrom: undefined });
         log.lifecycle(`[EventBase] AutoSyncMarker stamped (floor=chatLength): collection=${registryKey}, marker=${chatLength}`);
         return chatLength;
+    }
+
+    // A start set before enabling auto-sync or changing its window size is an explicit choice.
+    // Windows start exactly at it, so it needs no alignment to the new window size.
+    const { autoSyncRecheckFrom } = readEventBaseProgress(registryKey);
+    if (Number.isSafeInteger(autoSyncRecheckFrom) && autoSyncRecheckFrom >= 0
+        && autoSyncRecheckFrom <= chatLength && autoSyncRecheckFrom === getAutoSyncMarker(registryKey)) {
+        return autoSyncRecheckFrom;
     }
 
     const { collectionId } = parseRegistryKey(registryKey);
@@ -730,7 +739,7 @@ export async function stampAutoSyncMarker(registryKey, settings, options = {}) {
     }
 
     const marker = maxEnd >= 0 ? maxEnd + 1 : chatLength;
-    writeEventBaseProgress(registryKey, { autoSyncStartMarker: marker });
+    writeEventBaseProgress(registryKey, { autoSyncStartMarker: marker, autoSyncRecheckFrom: undefined });
     log.lifecycle(`[EventBase] AutoSyncMarker stamped: collection=${registryKey}, marker=${marker} (maxEnd=${maxEnd}, chatLength=${chatLength})`);
     return marker;
 }
