@@ -70,14 +70,14 @@ Once you have the object, `await VectFox.whenReady()` does the same wait as a pr
 
 | Name | What it gives you |
 |---|---|
-| `apiVersion` | The API's version, like `'1.6.0'`. See Versions below |
+| `apiVersion` | The API's version, like `'1.7.0'`. See Versions below |
 | `extensionVersion` | VectFox's own version from its manifest, like `'3.6.249'`, once VectFox is ready. `null` before that, or when VectFox could not read its manifest (the console says why) |
 | `isReady()` | `true` once VectFox has finished starting up |
 | `whenReady()` | A promise that resolves when VectFox has finished starting up. It's the same promise every time you ask |
-| `capabilities` | The groups of the API this VectFox serves, like `['events', 'chat', 'settings', 'eventbase.read', 'chat.messageSource', 'eventbase.collections', 'eventbase.write', 'lorebase.read', 'lorebase.write', 'entitylore.read', 'entitylore.write']` |
+| `capabilities` | The groups of the API this VectFox serves, like `['events', 'chat', 'settings', 'eventbase.read', 'chat.messageSource', 'eventbase.collections', 'eventbase.write', 'lorebase.read', 'lorebase.write', 'entitylore.read', 'entitylore.write', 'eventbase.search', 'chat.archivedMessages']` |
 | `on(name, handler)` | Calls your handler every time VectFox sends that event. Returns a function that stops it |
 | `off(name, handler)` | Stops calling your handler for that event |
-| `chat` | The open chat: `chat.getChatId()` and `chat.getCollectionInUse()`, see The chat, its collection and the settings below. And `chat.registerMessageSource()`, for a summarizer, see Message sources below |
+| `chat` | The open chat: `chat.getChatId()` and `chat.getCollectionInUse()`, see The chat, its collection and the settings below. And `chat.registerMessageSource()` and `chat.placeholdersOf()`, for a summarizer, see Message sources below |
 | `getSettingsSnapshot()` | A frozen copy of the settings that decide what VectFox does to the prompt, whether it marks its LLM requests, and whether other extensions' writes ask the user. Also below |
 | `eventBase` | The events VectFox reads out of a chat: `eventBase.listEvents()`, see Reading EventBase below. The open chat's collections: `eventBase.listCollections()`. What a reply would get from them: `eventBase.search()`, see Searching EventBase below. And `eventBase.updateEvent()` and `eventBase.deleteEvents()`, see Writing to VectFox below |
 | `loreBase` | The lorebooks LoreBase picks entries from: `loreBase.listBooks()` and `loreBase.readBook()`, see Reading LoreBase below. And their selections, locks and keys: `loreBase.setSelection()` and the other calls of Changing LoreBase below |
@@ -812,6 +812,35 @@ The search text, LoreBase's scene and Agent Mode's planner read the chat as the 
 Ghosting never takes a summary out. It takes out the messages EventBase has read on both sides of it, and the summary stays where it is. So beside a summarizer whose summaries open the chat, the model gets the summaries first, then the latest messages, and VectFox's memory covers the read messages in between.
 
 A chat that was summarized and read into EventBase BEFORE your source registered was read from the summary's text. Read it again once: open Vectorize Content on the Action page, press Vectorize, and pick Start over, or New collection to keep the old events. From then on it's right.
+
+### Archived messages
+
+A summarizer that keeps the messages it replaced makes the chat file bigger with every summary. To keep the file small, it can move them out of the chat, to a file of its own, and keep a small placeholder in the chat for each one. A placeholder keeps its message's number, and whether EventBase read it, without its text. `capabilities` has `'chat.archivedMessages'` when this VectFox reads them.
+
+`chat.placeholdersOf(messages)` makes them. Pass the messages you're about to move, oldest first, as they are right now. Then keep what it gives back in the chat, and from then on `originalsOf` answers the summary with those placeholders.
+
+```js
+const placeholders = VectFox.chat.placeholdersOf(originals);
+await writeMyArchive(ref, originals);   // yours: the whole messages, swipes and all, for Restore
+chatMetadata.MySummaries[ref] = placeholders;
+```
+
+A placeholder looks like `{ archived: true, name, is_user, hashes }`. VectFox reads `archived` and `hashes` only, and `name` and `is_user` are there for you. You get one for each message EventBase reads among the ones you passed:
+- A summary among them gives the placeholders of the messages it stands for, as a message source answers for it. So a summary inside a summary works.
+- A message with no text gives none, since it takes no place.
+- A placeholder you pass comes back as it is.
+
+So the list can be longer or shorter than what you passed. Keep all of it, in its order.
+
+What VectFox does with a placeholder:
+- It counts as its message, so every message number after it stays where it was.
+- It's read when its message was. Auto-sync, ghosting and the counts on VectFox's pages see it the way they saw the message.
+- It has no text, so EventBase never sends a window holding one to its model, not even to read a stretch again. And it doesn't mark that window read. So once you put the messages back, the way Restore does, a run reads that window like any other.
+
+3 rules:
+- Make the placeholders BEFORE you change or move the messages. A message edited after EventBase read it gets the hashes of its new words, and its placeholder would read as unread.
+- Keep the placeholders in the chat, in `chatMetadata` or on the summary, never only in your own file. VectFox asks `originalsOf` at once, every time it reads the chat, and it can't wait for a file to load. A placeholder the chat doesn't hold reads as nothing, and every message number after it moves.
+- An answer holding `archived: true` without the hashes `placeholdersOf` gives is no answer: VectFox reads that summary as itself, and the console says so once.
 
 ### Checking that it works
 

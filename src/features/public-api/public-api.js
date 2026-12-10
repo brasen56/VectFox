@@ -12,7 +12,8 @@
  * write questions kept here for the page load, opened in SillyTavern's popup one at a time, so a reload forgets every
  * answer, and the PublicAPI page lists the answers, denies a group at once and asks its question again (§2.2), drawn
  * again as each answer is kept. `chat.registerMessageSource` keeps the message sources story order asks about each
- * message it reads (§5.4), which src/index.js hands src/shared/chat-messages.js as askMessageSources. It also hands the other features'
+ * message it reads (§5.4), which src/index.js hands src/shared/chat-messages.js as askMessageSources, and
+ * `chat.placeholdersOf` makes a summarizer the placeholders of the messages it moves out of the chat. It also hands the other features'
  * listeners the announcements below, which send EventBase's runs, removals and collection in use, LoreBase's changed
  * books, Entity-Lore's changed chats, and each LLM call, on as `vectfox_*` events, and the LLM calls the marker that marks their requests while the
  * PublicAPI page's switch is on. VectFox never awaits its own events: SillyTavern's emit awaits each listener in turn,
@@ -21,10 +22,11 @@
 import { eventSource } from '../../sillytavern/events.js';
 import { log } from '../../sillytavern/log.js';
 import { confirmPopup } from '../../sillytavern/popup.js';
+import { storyMessagesOf } from '../../shared/chat-messages.js';
 import { getChatUUID } from '../../shared/collection-ids.js';
 import { loadExtensionManifest } from '../../shared/extension-manifest.js';
 import { isVectFoxEnabled } from '../../shared/feature-gate.js';
-import { openChatCollectionInUse } from '../eventbase/index.js';
+import { openChatCollectionInUse, placeholderOf } from '../eventbase/index.js';
 import {
     PUBLIC_API_REASONS, PUBLIC_EVENTS, areWriteQuestionsSuppressed, buildPublicApi, chatIdAnswer, collectionInUseAnswer,
     createReadiness, entityLoreChangedPayload, eventBaseCollectionChangedPayload, eventBaseEventsDeletedPayload, eventBaseSyncedPayload,
@@ -162,6 +164,23 @@ function registerMessageSource(source) {
 }
 
 /**
+ * `chat.placeholdersOf()`: the placeholders a summarizer keeps in the place of messages it moves out of the chat
+ * (isArchivedMessage), one for each message EventBase reads of them, in story order: a summary among them as the
+ * messages its source answers for, and a message with no text as none, as it takes no place. Each holds the hashes
+ * EventBase reads its message under, so the messages keep their numbers and stay read. It reads the messages and the
+ * message sources only, so it answers at once, ready or not.
+ * @param {object[]} messages - The messages to move, oldest first, as they are now
+ * @returns {Array<{archived: true, name: string, is_user: boolean, hashes: string[]}>} New objects, the caller's to keep
+ * @throws {TypeError} When the messages are not a list of messages, a bug in the calling code
+ */
+function placeholdersOf(messages) {
+    if (!Array.isArray(messages) || messages.some(message => !message || typeof message !== 'object' || Array.isArray(message))) {
+        throw new TypeError('VectFox.chat.placeholdersOf(): pass a list of messages, the ones you move out of the chat');
+    }
+    return storyMessagesOf(messages).map(placeholderOf);
+}
+
+/**
  * Says once in the console, for a source and a kind of problem, that it gave no answer for a message. Once, as the
  * source is asked about every message on every read: each failure after the first would repeat the same line.
  * @param {{owner: string, problemsSaid: Set<string>}} source
@@ -258,7 +277,7 @@ function emitWithoutWaiting(name, payload) {
 export function publishPublicApi() {
     if (globalThis.VectFox) log.warn('VectFox public API: globalThis.VectFox was already set, by another copy of VectFox loaded in this page; this copy replaces it');
     globalThis.VectFox = buildPublicApi({
-        readiness, readExtensionVersion: () => extensionVersion, on, off, chat: { getChatId, getCollectionInUse, registerMessageSource },
+        readiness, readExtensionVersion: () => extensionVersion, on, off, chat: { getChatId, getCollectionInUse, registerMessageSource, placeholdersOf },
         getSettingsSnapshot,
         eventBase: createEventBaseGroup({ isReady: readiness.isReady, readSettings: () => settingsStore, writeQuestions }),
         loreBase: createLoreBaseGroup({ isReady: readiness.isReady, readSettings: () => settingsStore, writeQuestions }),

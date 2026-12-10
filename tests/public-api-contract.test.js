@@ -18,7 +18,7 @@ import { fileURLToPath } from 'url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const CONTRACT = Object.freeze({
-    apiVersion: '1.6.0',
+    apiVersion: '1.7.0',
     // Each member of globalThis.VectFox and what it is.
     members: {
         apiVersion: 'string',
@@ -36,7 +36,7 @@ const CONTRACT = Object.freeze({
     },
     // Each group's members.
     groups: {
-        chat: { getChatId: 'method', getCollectionInUse: 'method', registerMessageSource: 'method' },
+        chat: { getChatId: 'method', getCollectionInUse: 'method', registerMessageSource: 'method', placeholdersOf: 'method' },
         eventBase: { listEvents: 'method', listCollections: 'method', search: 'method', updateEvent: 'method', deleteEvents: 'method' },
         loreBase: {
             listBooks: 'method', readBook: 'method', setSelection: 'method', setLock: 'method', newSelection: 'method', renameSelection: 'method',
@@ -46,11 +46,11 @@ const CONTRACT = Object.freeze({
     },
     capabilities: [
         'events', 'chat', 'settings', 'eventbase.read', 'chat.messageSource', 'eventbase.collections', 'eventbase.write', 'lorebase.read',
-        'lorebase.write', 'entitylore.read', 'entitylore.write', 'eventbase.search',
+        'lorebase.write', 'entitylore.read', 'entitylore.write', 'eventbase.search', 'chat.archivedMessages',
     ],
     // A message source (§5.4): the fields registerMessageSource takes, the fields of what originalsOf is asked with
-    // beside the message, and how many summaries deep story order opens.
-    messageSource: { registration: ['owner', 'originalsOf'], asked: ['chatMetadata'], maxSummaryDepth: 64 },
+    // beside the message, how many summaries deep story order opens, and the fields of an archived message's placeholder.
+    messageSource: { registration: ['owner', 'originalsOf'], asked: ['chatMetadata'], maxSummaryDepth: 64, placeholder: ['archived', 'name', 'is_user', 'hashes'] },
     // Why a call answers no (§4.2, and §5 of the writes plan).
     reasons: [
         'not-ready', 'no-chat', 'no-collection', 'backend-unsupported', 'read-failed', 'declined', 'no-event', 'write-failed', 'no-book',
@@ -192,7 +192,8 @@ vi.mock('../src/shared/extension-manifest.js', () => ({ loadExtensionManifest: a
 vi.mock('../src/sillytavern/chat.js', () => ({ getContext: () => host.context, getCurrentChatId: () => null, chat_metadata: host.chatMetadata }));
 vi.mock('../src/sillytavern/settings.js', () => ({ extension_settings: host.extensionSettings, saveSettingsDebounced: () => {} }));
 vi.mock('../src/sillytavern/world-info.js', () => ({ loadWorldInfo: async bookName => host.worldBooks[bookName] ?? null, world_names: host.worldNames }));
-vi.mock('../src/features/eventbase/index.js', () => ({
+vi.mock('../src/features/eventbase/index.js', async () => ({
+    placeholderOf: (await import('../src/features/eventbase/eventbase-message-hash.js')).placeholderOf,
     openChatCollectionInUse: () => host.inUse,
     readEventFeed: async () => {
         if (host.feedError) throw host.feedError;
@@ -720,6 +721,23 @@ describe('the contract of a message source', () => {
         expect(unregister()).toBeUndefined();
         expect(storyMessages()).toEqual([summary]);
     });
+
+    it('makes placeholders of exactly the contract\'s fields, which a source answers with in their messages\' places', async () => {
+        const { api, publicApi } = await loadPublishedApi();
+        const { setMessageSource, storyMessages } = await import('../src/shared/chat-messages.js');
+        setMessageSource(publicApi.askMessageSources);
+        const lamp = { name: 'Wren', is_user: true, mes: 'Wren trims the lantern wick.' };
+        const tide = { name: 'Keeper', mes: 'The tide comes in.' };
+        const summary = { name: 'Summary', mes: 'Wren keeps the lighthouse.', fields: [lamp, tide] };
+        host.context = { chat: [summary], chatMetadata: { integrity: LANTERN_UUID } };
+        api.chat.registerMessageSource({ owner: 'Lantern summaries', originalsOf: message => message.fields ?? null });
+
+        const placeholders = api.chat.placeholdersOf([lamp, tide]);
+        for (const placeholder of placeholders) expect(sorted(Object.keys(placeholder))).toEqual(sorted(CONTRACT.messageSource.placeholder));
+        summary.fields = placeholders;
+
+        expect(storyMessages()).toEqual(placeholders);
+    });
 });
 
 describe('the contract of the mark on VectFox\'s own requests', () => {
@@ -754,6 +772,7 @@ describe('the developer page', () => {
             ...CONTRACT.capabilities.map(quoted),
             ...CONTRACT.messageSource.registration,
             ...CONTRACT.messageSource.asked,
+            ...CONTRACT.messageSource.placeholder,
             ...CONTRACT.reasons.map(quoted),
             ...Object.values(CONTRACT.answers).flat(),
             ...CONTRACT.collectionFields,

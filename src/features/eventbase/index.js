@@ -15,7 +15,8 @@
 // link actions and Compact collection here. The public API answers which chat is open and the collection it uses from
 // openChatCollectionInUse, lists the chat's collections from chatOwnCollections and collectionInUse, reads a
 // collection's events and removals after a change number from readEventFeed, and edits and deletes events by their
-// event IDs through the same route (writeEventFields, readEventsById, deleteEventPoints).
+// event IDs through the same route (writeEventFields, readEventsById, deleteEventPoints), and makes a summarizer the
+// placeholders of the messages it moves out of the chat (placeholderOf).
 //
 // Re-exports only. Code outside this folder imports the feature here, never its files (.dependency-cruiser.cjs).
 export { testAgentModeConnection, testStoryArcConnection } from './agentic-retrieval.js';
@@ -32,6 +33,7 @@ export { runAutoSync } from './eventbase-chat-sync.js';
 export { deleteEventPoints, readEventsById, writeEventFields, writeEventText } from './eventbase-event-edits.js';
 export { testEventBaseConnection } from './eventbase-extractor.js';
 export { readEventFeed } from './eventbase-feed.js';
+export { placeholderOf } from './eventbase-message-hash.js';
 export { writeStoredFields } from './eventbase-write-turns.js';
 export { findEventBaseForkSource, forkEventBaseFromSource } from './eventbase-fork.js';
 export { clearInterceptorPrompts, runEventBaseReplyStep, searchEventBaseAsReply } from './eventbase-reply.js';

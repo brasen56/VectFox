@@ -16,6 +16,7 @@
 import { log } from '../../sillytavern/log.js';
 import { getTokenCountAsync } from '../../sillytavern/tokenizers.js';
 import { storyMessages } from '../../shared/chat-messages.js';
+import { isArchivedMessage } from '../../shared/chat-messages-core.js';
 import { CONNECTION_PROFILE_PROVIDER } from '../../shared/constants.js';
 import { progressTracker } from '../../shared/progress-tracker.js';
 import { describeChatConnectionProfile, readOpenRouterModelPrice } from '../llm-provider/index.js';
@@ -88,9 +89,15 @@ export async function describeReadingAgain({ settings, startFromMessage, endAtMe
     }
     const messages = storyMessages();
     const step = windowStepOf(windowSize, settings.eventbase_window_overlap);
-    const windows = stretchWindowsOf({ messageCount: messages.length, windowSize, overlap: settings.eventbase_window_overlap, startFromMessage, endAtMessage });
-    if (!windows.length) {
+    const stretchWindows = stretchWindowsOf({ messageCount: messages.length, windowSize, overlap: settings.eventbase_window_overlap, startFromMessage, endAtMessage });
+    if (!stretchWindows.length) {
         return { problem: `No whole window of ${windowSize} messages lies between those messages, so there is nothing to read again.` };
+    }
+    // A window holding an archived message is not read again, as its text is not in the chat (isArchivedMessage), so
+    // neither its events nor its cost count here.
+    const windows = stretchWindows.filter(window => !messages.slice(window.start, window.end + 1).some(isArchivedMessage));
+    if (!windows.length) {
+        return { problem: 'Every window between those messages holds an archived message, whose text is not in the chat, so there is nothing to read again. Put the messages back in their summary first.' };
     }
 
     let storedEvents;

@@ -4,7 +4,9 @@
  * that throws, or answers anything but null or a list of messages, counts as null and is said in the console once; and
  * the sample message source for InlineSummary (tools/public-api-sample/message-source.js), registered as another
  * extension registers it, reading each of InlineSummary's three places for the originals, through summaries within
- * summaries, so EventBase reads the same messages in the same places before a summary, with it and after a restore.
+ * summaries, so EventBase reads the same messages in the same places before a summary, with it and after a restore;
+ * and `chat.placeholdersOf`, the placeholders a summarizer keeps in the chat for the messages it moves out of it, which
+ * keep every message's place and hashes.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { inlineSummaryOriginals, registerInlineSummarySource } from '../tools/public-api-sample/message-source.js';
@@ -29,7 +31,10 @@ vi.mock('../src/sillytavern/log.js', () => ({ log: { warn: vi.fn(), error: vi.fn
 vi.mock('../src/shared/extension-manifest.js', () => ({ loadExtensionManifest: async () => ({ version: '3.6.300' }) }));
 vi.mock('../src/sillytavern/chat.js', () => ({ getContext: () => host.context, getCurrentChatId: () => null, chat_metadata: host.chatMetadata }));
 vi.mock('../src/sillytavern/settings.js', () => ({ extension_settings: {} }));
-vi.mock('../src/features/eventbase/index.js', () => ({ openChatCollectionInUse: () => ({ chatId: null, collectionId: null }), readEventFeed: vi.fn() }));
+vi.mock('../src/features/eventbase/index.js', async () => ({
+    openChatCollectionInUse: () => ({ chatId: null, collectionId: null }), readEventFeed: vi.fn(),
+    placeholderOf: (await import('../src/features/eventbase/eventbase-message-hash.js')).placeholderOf,
+}));
 // The public API's writes, which these tests never make, ask in SillyTavern's popup and name a collection as the Database Browser does.
 // Entity-Lore, none of whose calls this file makes: its buttons' names, which the entityLore group reads as it loads.
 vi.mock('../src/features/entity-lore/index.js', async () => ({ ENTITY_LORE_ACTION: (await import('../src/features/entity-lore/entity-lore-ui.js')).ENTITY_LORE_ACTION }));
@@ -271,5 +276,49 @@ describe('story order across a summary and a restore', () => {
         chat.splice(2, 5, inlineSummaryOf(originals));
         unregister();
         expect(storyMessages().map(message => message.mes)).toEqual(['message 0', 'message 1', 'Summary of 5 messages.', 'message 7', 'message 8', 'message 9']);
+    });
+});
+
+describe('chat.placeholdersOf', () => {
+    it('makes placeholders that keep each message\'s place and hashes once the summarizer moves the messages out, ready or not', async () => {
+        const { api, storyMessages } = await loadWiredApi();
+        api.chat.registerMessageSource({ owner: 'InlineSummary message source', originalsOf: inlineSummaryOriginals });
+        const chat = story(0, 9);
+        host.context = { chat, chatMetadata: {} };
+        const hashesBefore = storyMessages().map(hashSourceMessage);
+        // brasen56's fork summarizes messages 2 to 6, keeping them under a Ref.
+        const originals = chat.splice(2, 5, forkSummaryOf('ref-1'));
+        host.context.chatMetadata.ILS_Originals = { 'ref-1': originals };
+        expect(api.isReady()).toBe(false);
+
+        // Then archives them: placeholders in the chat, the messages elsewhere.
+        host.context.chatMetadata.ILS_Originals['ref-1'] = api.chat.placeholdersOf(originals);
+
+        expect(storyMessages()).toHaveLength(10);
+        expect(storyMessages().map(hashSourceMessage)).toEqual(hashesBefore);
+        expect(storyMessages().slice(2, 7).every(message => message.archived === true && !('mes' in message))).toBe(true);
+    });
+
+    it('opens a summary among the messages, gives none for a message with no text, and gives a placeholder back as it is', async () => {
+        const { api } = await loadWiredApi();
+        api.chat.registerMessageSource({ owner: 'InlineSummary message source', originalsOf: inlineSummaryOriginals });
+        host.context = { chat: [], chatMetadata: {} };
+        const [first, second, third] = story(0, 2);
+        const [kept] = api.chat.placeholdersOf([third]);
+
+        const placeholders = api.chat.placeholdersOf([inlineSummaryOf([first, second]), say('Wren', '  '), kept]);
+
+        expect(placeholders.map(placeholder => placeholder.name)).toEqual(['Keeper Orrin', 'Wren', 'Keeper Orrin']);
+        expect(placeholders.map(hashSourceMessage)).toEqual([first, second, third].map(hashSourceMessage));
+        expect(placeholders[2]).toEqual(kept);
+    });
+
+    it('throws a TypeError for anything but a list of messages', async () => {
+        const { api } = await loadWiredApi();
+
+        for (const given of [undefined, null, 'message', {}, [null], [[]], ['message']]) {
+            expect(() => api.chat.placeholdersOf(given), String(given)).toThrow(TypeError);
+        }
+        expect(api.capabilities).toContain('chat.archivedMessages');
     });
 });

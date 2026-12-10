@@ -2,8 +2,9 @@
  * Story order, the order EventBase reads a chat in (§5.4 of InternalProject/Vectfox/plans/executed/vectfox-public-api.md): a
  * message the message sources answer for as a summary reads as the messages it stands for, each of them asked about in
  * turn, so summarizing messages and restoring them leave every message's place where it was. Only a message with text
- * takes a place, as EventBase's windows read text. No host imports: chat-messages.js reads the open chat and asks the
- * message sources.
+ * takes a place, as EventBase's windows read text, and an archived message's placeholder, which keeps the place of a
+ * message a summarizer moved out of the chat (isArchivedMessage). No host imports: chat-messages.js reads the open chat
+ * and asks the message sources.
  */
 
 /** The most summaries within summaries story order opens: a summary deeper than that is read as it is. */
@@ -16,6 +17,30 @@ export const MAX_SUMMARY_DEPTH = 64;
  */
 export function hasText(message) {
     return typeof message?.mes === 'string' && message.mes.trim().length > 0;
+}
+
+/**
+ * Whether a message is an archived message's placeholder. A summarizer that moves the messages a summary stands for out
+ * of the chat, to keep the chat file small, answers for the summary with a placeholder for each of them: `archived:
+ * true` and the hashes VectFox gave for the message before it moved (`chat.messageHashesOf()` in the public API). A
+ * placeholder takes the message's place in story order, so no message number moves, and is read when the message was,
+ * by those hashes (eventbase-message-hash.js). It has no text to read, so EventBase sends no window holding one to its
+ * model, and marks none read: put back, its message reads as ever.
+ * @param {object} message
+ * @returns {boolean}
+ */
+export function isArchivedMessage(message) {
+    return message?.archived === true && Array.isArray(message.hashes) && message.hashes.length > 0
+        && message.hashes.every(hash => (typeof hash === 'string' && hash.trim().length > 0) || Number.isSafeInteger(hash));
+}
+
+/**
+ * Whether a message takes a place in story order: one with text, or an archived message's placeholder.
+ * @param {object} message
+ * @returns {boolean}
+ */
+function takesPlace(message) {
+    return hasText(message) || isArchivedMessage(message);
 }
 
 /**
@@ -32,8 +57,9 @@ export function hasText(message) {
  * @param {(problem: {kind: 'loop'|'depth', owner: string}) => void} [reading.onProblem] - Hears of each summary read
  *   as it is: one holding a summary it is read inside (loop), or one too deep (depth), with the source that answered
  * @returns {{messages: object[], places: Array<{isSummary: boolean, start: number, end: number}>}} messages: the
- *   messages with text, in story order; places: for each message of the chat, in order, whether a source answered for
- *   it as a summary, and the places in story order it fills, from start up to end
+ *   messages with text and the placeholders of archived messages, in story order; places: for each message of the chat,
+ *   in order, whether a source answered for it as a summary, and the places in story order it fills, from start up to
+ *   end
  */
 export function storyOrderOf(chat, { chatMetadata, askSources, onProblem = () => {} }) {
     const messages = [];
@@ -50,17 +76,17 @@ export function storyOrderOf(chat, { chatMetadata, askSources, onProblem = () =>
         if (!message || typeof message !== 'object') return false;
         if (summariesAbove.includes(message)) {
             onProblem({ kind: 'loop', owner: answeredBy });
-            if (hasText(message)) messages.push(message);
+            if (takesPlace(message)) messages.push(message);
             return false;
         }
         const answer = askSources ? askSources(message, asked) : null;
         if (!answer) {
-            if (hasText(message)) messages.push(message);
+            if (takesPlace(message)) messages.push(message);
             return false;
         }
         if (summariesAbove.length >= MAX_SUMMARY_DEPTH) {
             onProblem({ kind: 'depth', owner: answer.owner });
-            if (hasText(message)) messages.push(message);
+            if (takesPlace(message)) messages.push(message);
             return true;
         }
         const summariesBelow = [...summariesAbove, message];

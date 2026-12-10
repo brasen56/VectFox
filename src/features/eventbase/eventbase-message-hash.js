@@ -8,8 +8,11 @@
  * aside and runs of white space count as one, so markup another extension rewrites in a message after EventBase read
  * it, as a picture or a background re-rolled, leaves it read; the words between tags, as a <maintext>'s story, still
  * count. Earlier versions of VectFox recorded the hash of a message's whole text, markup and all, so every check of
- * whether a message was read accepts that hash too (sourceMessageHashes).
+ * whether a message was read accepts that hash too (sourceMessageHashes). An archived message's placeholder
+ * (isArchivedMessage) has no text: it carries the hashes its message had, and is read under them.
  */
+
+import { isArchivedMessage } from '../../shared/chat-messages-core.js';
 
 /** An HTML comment, as <!-- a note -->. */
 const COMMENT = /<!--[\s\S]*?-->/g;
@@ -29,30 +32,62 @@ function wordsOf(text) {
 }
 
 /**
- * The hash EventBase records for a message: the message's own `hash` when it has one, as a summary a message source
- * gives does, otherwise a djb2 hash of `name:words` (wordsOf).
+ * The hash EventBase records for a message: an archived message's placeholder's first hash, the one its message was
+ * recorded under, as a number when it is one, as djb2 gives it; the message's own `hash` when it has one, as a summary
+ * a message source gives does; otherwise a djb2 hash of `name:words` (wordsOf).
  *
- * @param {{ hash?: number|string, name?: string, mes?: string }} message
+ * @param {{ hash?: number|string, hashes?: Array<number|string>, archived?: boolean, name?: string, mes?: string }} message
  * @returns {number|string}
  */
 export function hashSourceMessage(message) {
+    if (isArchivedMessage(message)) return asRecordedHash(message.hashes[0]);
     if (message?.hash != null) return message.hash;
     return djb2(`${message?.name || ''}:${wordsOf(message?.mes)}`);
 }
 
 /**
+ * A placeholder's hash as EventBase recorded it for its message: a number when it is one, as djb2 gives one.
+ * @param {number|string} hash
+ * @returns {number|string}
+ */
+function asRecordedHash(hash) {
+    if (typeof hash !== 'string') return hash;
+    const given = hash.trim();
+    return /^\d+$/.test(given) && Number.isSafeInteger(Number(given)) ? Number(given) : given;
+}
+
+/**
  * Every hash a record may hold a message under, as strings: its hash (hashSourceMessage) and, for a message without its
  * own `hash`, the hash of its whole text, markup and all, that earlier versions of VectFox recorded, when it differs.
- * A message counts as read when a record holds either.
+ * An archived message's placeholder holds them already, in that order. A message counts as read when a record holds
+ * any. `chat.messageHashesOf()` in the public API gives this list, for a summarizer to keep in a placeholder.
  *
- * @param {{ hash?: number|string, name?: string, mes?: string }} message
+ * @param {{ hash?: number|string, hashes?: Array<number|string>, archived?: boolean, name?: string, mes?: string }} message
  * @returns {string[]}
  */
 export function sourceMessageHashes(message) {
+    if (isArchivedMessage(message)) return [...new Set(message.hashes.map(hash => String(hash).trim()))];
     const hash = String(hashSourceMessage(message));
     if (message?.hash != null) return [hash];
     const wholeTextHash = String(djb2(`${message?.name || ''}:${String(message?.mes ?? '').trim()}`));
     return wholeTextHash === hash ? [hash] : [hash, wholeTextHash];
+}
+
+/**
+ * An archived message's placeholder (isArchivedMessage) for a message EventBase reads, what `chat.placeholdersOf()` in
+ * the public API gives a summarizer to keep in the message's place: its hashes (sourceMessageHashes), and its name and
+ * whether the user wrote it, which EventBase does not read, for the summarizer's own use. A placeholder given again is
+ * kept as it is. A new object, the caller's to keep.
+ * @param {object} message - A message EventBase reads, as story order gives it
+ * @returns {{archived: true, name: string, is_user: boolean, hashes: string[]}}
+ */
+export function placeholderOf(message) {
+    return {
+        archived: true,
+        name: typeof message?.name === 'string' ? message.name : '',
+        is_user: message?.is_user === true,
+        hashes: sourceMessageHashes(message),
+    };
 }
 
 /**

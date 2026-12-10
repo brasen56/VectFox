@@ -14,6 +14,7 @@
 import { setExtensionPrompt, extension_prompts } from '../../sillytavern/prompt-injection.js';
 import { getCurrentChatId, substituteParams } from '../../sillytavern/chat.js';
 import { storyMessages } from '../../shared/chat-messages.js';
+import { isArchivedMessage } from '../../shared/chat-messages-core.js';
 import { getChatUUID, COLLECTION_PREFIXES, buildRegistryKey } from '../../shared/collection-ids.js';
 import { collectionNameOf, isCollectionEnabled } from '../collections/index.js';
 import { getSavedHashes } from '../vector-backend/index.js';
@@ -382,9 +383,10 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
 
     // A manual run (Resume, Catch up, a stretch) checks every window of its stretch, as a window can be unread behind
     // windows read: one that failed in a run before the unfinished record noted failed windows, or one holding a
-    // message edited since. With each window read and none on that record, the run ends before its progress panel opens.
+    // message edited since. With each window read, or holding an archived message, which no run reads (below), and none
+    // on that record, the run ends before its progress panel opens.
     if (!isAutoSync && !isReadingAgain && !shouldSendUnfinishedWindows && windows.length > 0
-        && windows.every(win => isWindowAlreadyExtracted(win.msgs.map(sourceMessageHashes), registryKey))) {
+        && windows.every(win => win.msgs.some(isArchivedMessage) || isWindowAlreadyExtracted(win.msgs.map(sourceMessageHashes), registryKey))) {
         log.lifecycle(`[EventBase] Every window of the run already extracted, nothing new`);
         return { eventsExtracted: 0, windowsProcessed: 0, windowsSkipped: 0 };
     }
@@ -610,6 +612,13 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
                     // Per-window skip log removed — the "Ingestion complete: skipped=N"
                     // summary at the end already conveys this. For a 720-message chat
                     // with windowSize=2, this used to spam ~360 lines per AI reply.
+                    return { skipped: true };
+                }
+                // An archived message's placeholder has no text here: its summarizer keeps the message elsewhere. So a
+                // window holding one is never sent to the model, not even read again, and is not marked read, so once
+                // the message is put back, a run reads the window as ever.
+                if (win.msgs.some(isArchivedMessage)) {
+                    log.verbose(`[EventBase] Window ${wIdx} (msgs=${win.start}-${win.end}) holds an archived message, which has no text here: not read`);
                     return { skipped: true };
                 }
 

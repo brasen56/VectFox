@@ -57,10 +57,22 @@ export function openChatStoryOrder() {
 }
 
 /**
- * The messages EventBase reads in the open chat: those with text, in story order. A message's number in EventBase, its
- * windows and its events' message numbers, is its place here.
+ * The messages EventBase reads in the open chat: those with text, and the placeholders of archived messages
+ * (isArchivedMessage), in story order. A message's number in EventBase, its windows and its events' message numbers,
+ * is its place here.
  * @returns {object[]}
  */
 export function storyMessages() {
     return openChatStoryOrder().messages;
+}
+
+/**
+ * Some messages in story order, as EventBase reads them in a summary's place: each summary the message sources answer
+ * for as the messages it stands for, asked with the open chat's metadata, and only the messages that take a place.
+ * What `chat.placeholdersOf()` in the public API makes placeholders of.
+ * @param {object[]} messages - Oldest first
+ * @returns {object[]}
+ */
+export function storyMessagesOf(messages) {
+    return storyOrderOf(messages, { chatMetadata: getContext()?.chatMetadata ?? {}, askSources, onProblem: sayProblemOnce }).messages;
 }

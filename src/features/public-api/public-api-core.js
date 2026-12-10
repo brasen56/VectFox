@@ -8,6 +8,7 @@
  * calls, asks the message sources and emits the events.
  */
 
+import { isArchivedMessage } from '../../shared/chat-messages-core.js';
 import { PUBLIC_EVENT_FIELDS, publicEventOf } from '../../shared/public-event-fields.js';
 import { normalizeStringList } from '../../shared/string-list.js';
 
@@ -15,7 +16,7 @@ import { normalizeStringList } from '../../shared/string-list.js';
  * The API's version, semver. A minor version only adds a method, event, field or reason; a removed, renamed or changed
  * name raises the major version at once, and no code keeps the old name working. A reader compares the major only.
  */
-export const PUBLIC_API_VERSION = '1.6.0';
+export const PUBLIC_API_VERSION = '1.7.0';
 
 /** The events VectFox emits on SillyTavern's eventSource, by name. */
 export const PUBLIC_EVENTS = Object.freeze({
@@ -31,7 +32,7 @@ export const PUBLIC_EVENTS = Object.freeze({
 /** The groups this build serves, so a consumer checks once instead of probing each method. */
 export const PUBLIC_API_CAPABILITIES = Object.freeze([
     'events', 'chat', 'settings', 'eventbase.read', 'chat.messageSource', 'eventbase.collections', 'eventbase.write', 'lorebase.read',
-    'lorebase.write', 'entitylore.read', 'entitylore.write', 'eventbase.search',
+    'lorebase.write', 'entitylore.read', 'entitylore.write', 'eventbase.search', 'chat.archivedMessages',
 ]);
 
 /**
@@ -287,7 +288,8 @@ export function settingsSnapshotAnswer(settings, { isEnabled }) {
 /**
  * What a message source's answer for one message says (§5.4): null for an ordinary message, else the messages a
  * summary stands for, none for a summary of messages still in the chat or of none. Anything else is no answer, and
- * `problem` says what it was, for the console. The messages are the source's own, so nothing here copies or freezes
+ * `problem` says what it was, for the console: an archived message without its hashes too, which would read as
+ * nothing and move every message number after it. The messages are the source's own, so nothing here copies or freezes
  * them.
  * @param {unknown} answer - What originalsOf returned
  * @returns {{originals: object[]|null}|{problem: string}}
@@ -301,6 +303,9 @@ export function messageSourceAnswerOf(answer) {
     }
     if (answer.some(original => !original || typeof original !== 'object' || Array.isArray(original))) {
         return { problem: 'answered a list holding something that is not a message' };
+    }
+    if (answer.some(original => original.archived === true && !isArchivedMessage(original))) {
+        return { problem: 'answered an archived message without the hashes chat.placeholdersOf() gives' };
     }
     return { originals: answer };
 }
@@ -640,7 +645,8 @@ export function createReadiness() {
  * @param {(name: string, handler: Function) => (() => void)} parts.on - Subscribes; returns its own unsubscribe
  * @param {(name: string, handler: Function) => void} parts.off
  * @param {{getChatId: () => object, getCollectionInUse: () => object,
- *   registerMessageSource: (source: object) => (() => void)}} parts.chat - The `chat` group's calls
+ *   registerMessageSource: (source: object) => (() => void), placeholdersOf: (messages: object[]) => object[]}} parts.chat -
+ *   The `chat` group's calls
  * @param {() => object} parts.getSettingsSnapshot
  * @param {{listEvents: (request?: object) => Promise<object>, listCollections: (request?: object) => object,
  *   search: (request?: object) => Promise<object>, updateEvent: (request: object) => Promise<object>,
@@ -667,6 +673,7 @@ export function buildPublicApi({ readiness, readExtensionVersion, on, off, chat,
             getChatId: chat.getChatId,
             getCollectionInUse: chat.getCollectionInUse,
             registerMessageSource: chat.registerMessageSource,
+            placeholdersOf: chat.placeholdersOf,
         }),
         getSettingsSnapshot,
         eventBase: Object.freeze({
