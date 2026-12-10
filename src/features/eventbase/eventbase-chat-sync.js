@@ -46,6 +46,14 @@ const TRIGGERS_WITHOUT_POPUP = new Set(['MESSAGE_SENT', BEFORE_REPLY_TRIGGER]);
 let autoSyncRunGoingOn = null;
 
 /**
+ * Whether an auto-sync run is reading the open chat now.
+ * @returns {boolean}
+ */
+export function isAutoSyncGoingOn() {
+    return autoSyncRunGoingOn !== null;
+}
+
+/**
  * Set where the open chat's collection starts auto-sync, in story-message coordinates (zero based).
  * Keeps its events, window records and historical tip. The next run checks from here by content,
  * even if its last window is already read or a historical tip would otherwise skip the stretch.

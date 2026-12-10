@@ -38,6 +38,15 @@ function autoSyncCard() {
                 ${detail({ text: 'Counts from 0 in the chat VectFox reads, expanding summaries when their originals are available. Use chat end starts with messages added from now on. Manual Sync chat and Vectorize Content use their own ranges.' })}
                 <p id="VectFox_autosync_start_hint" class="vfx-hint" aria-live="polite"></p>
             </div>
+            <div id="VectFox_autosync_numbering" class="vfx-field vfx-span"${HIDDEN}>
+                ${fieldLabel({ text: 'Message numbers', hasHelp: true })}
+                <p id="VectFox_autosync_numbering_text" class="vfx-hint" aria-live="polite"></p>
+                ${controlRow([
+                    button({ text: 'Line up numbers', icon: 'fa-list-ol', data: { 'numbering-line-up': '' } }),
+                    button({ text: 'Remove padding', data: { 'numbering-remove': '' } }),
+                ])}
+                ${detail({ text: 'EventBase takes message numbers for story order. When this chat is shorter than what EventBase read, as after an InlineSummary Flatten, its new messages are numbered among older events, so StoryArc and Summarizer Injection take them for older ones. Line up numbers keeps placeholders after the last message EventBase read, saved in the chat file, so new messages count on from the end of its events. No stored event changes.' })}
+            </div>
             ${field([
                 fieldLabel({ text: 'Auto-sync window', forId: 'VectFox_eventbase_autosync_window_turns' }),
                 sliderNumber({ id: 'VectFox_eventbase_autosync_window_turns', min: 1, max: 20, step: 1, title: 'Turns' }),

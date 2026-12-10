@@ -35,6 +35,7 @@ import { actionPageMarkup, masterSwitchPillsMarkup } from './action-page-markup.
 import { agentModePageMarkup } from './agentmode-page-markup.js';
 import { bindCollectionInUse } from './autosync-collection-in-use.js';
 import { bindAutoSyncStartPoint, refreshAutoSyncStartPoint } from './autosync-start-point.js';
+import { bindNumberingGap, refreshNumberingGap } from './autosync-numbering-gap.js';
 import { autoSyncCollectionMarkup, autoSyncPageMarkup, autoSyncStatusMarkup } from './autosync-page-markup.js';
 import { corePageMarkup } from './core-page-markup.js';
 import { chatHistoryPageMarkup } from './chathistory-page-markup.js';
@@ -281,6 +282,7 @@ export async function refreshAutoSyncCheckbox(settings) {
     const isVectFoxOn = isVectFoxEnabled(settings);
     const status = await getChatAutoSyncStatus(settings, { shouldProbeBackend: isVectFoxOn });
     refreshAutoSyncStartPoint(status);
+    refreshNumberingGap(status, isVectFoxOn);
     // Collection in use here, over the chat's own collections (§1.2 of vectfox-multi-collection-per-chat.md), the one in
     // use chosen as the route gives it: a status with a collection in use carries its registry key.
     $('#VectFox_autosync_collection').html(autoSyncCollectionMarkup(
@@ -380,6 +382,7 @@ function bindSettingsEvents(settings, callbacks) {
     // Auto-sync on or off for the open chat's collection.
     bindCollectionInUse(settings, refreshAutoSyncCheckbox);
     bindAutoSyncStartPoint(settings, refreshAutoSyncCheckbox);
+    bindNumberingGap(settings, refreshAutoSyncCheckbox);
 
     // Initial state is set by refreshAutoSyncCheckbox() after chat loads
     $('#VectFox_autosync_enabled')

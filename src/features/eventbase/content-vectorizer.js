@@ -288,6 +288,14 @@ function closeForProgressOnTouch() {
     if (isTouchScreen()) void closeContentVectorizer();
 }
 
+/**
+ * Whether a read of Vectorize Content's runs is going on: Vectorize, Catch up, Sync chat, a stretch or a chat file.
+ * @returns {boolean}
+ */
+export function isVectorizeRunGoingOn() {
+    return activeRun !== null;
+}
+
 function startRun() {
     activeRun = { abortController: new AbortController(), isFromDialog: Boolean(session) };
     progressTracker.setCancelHandler(() => stopRun());

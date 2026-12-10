@@ -20,3 +20,12 @@ export async function saveChatMetadataField(key, value) {
     else chat_metadata[key] = value;
     await saveMetadata();
 }
+
+/**
+ * Save the open chat as it is now, its messages and its metadata: SillyTavern's saveMetadata writes the whole chat
+ * file. As with saveChatMetadataField, a save the server refused goes unseen here.
+ * @returns {Promise<void>}
+ */
+export async function saveOpenChat() {
+    await saveMetadata();
+}

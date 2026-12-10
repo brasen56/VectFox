@@ -30,6 +30,7 @@ export {
 export { describeCompaction } from './eventbase-compaction-core.js';
 export { compactCollection, planCollectionCompaction } from './eventbase-compaction.js';
 export { runAutoSync, setAutoSyncStartPoint } from './eventbase-chat-sync.js';
+export { lineUpMessageNumbers, numberingGapStateOf, removeNumberingGaps } from './numbering-gap.js';
 export { deleteEventPoints, readEventsById, writeEventFields, writeEventText } from './eventbase-event-edits.js';
 export { testEventBaseConnection } from './eventbase-extractor.js';
 export { readEventFeed } from './eventbase-feed.js';

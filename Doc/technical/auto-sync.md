@@ -174,6 +174,28 @@ the positional tip fallback. A successful walk clears `autoSyncRecheckFrom`; a s
 yet leaves it pending. Switching auto-sync off clears the marker and pending check as usual. Manual Sync chat and
 Vectorize Content still follow their own ranges and can read messages before this auto-sync start.
 
+### Lining up message numbers
+
+A start point keeps auto-sync from reading old messages again, but the new messages still get low numbers. In a chat
+of 389 messages whose events reach 9,329, the next message is number 389, among the old events. Every reader takes a
+message number for story order: StoryArc links a new event only to events of lower numbers and puts it early on its
+timeline, and Summarizer Injection takes the highest numbers for the newest. So the new events read as old ones.
+
+The AutoSync page's **Message numbers** block shows when that is the case. **Line up numbers** keeps a numbering gap on
+the last message EventBase read: `extra.vectfox_numbering_gap = { count, hashes }`, saved in the chat file. Story order
+(`storyOrderOf` in [chat-messages-core.js](../../src/shared/chat-messages-core.js)) puts `count` places right after that
+message, each an archived message's placeholder read under the message's own hashes. So the next message is numbered at
+the tip, the gap reads as read, and no run reads a window of it. Nothing else changes: no stored event, no window
+record, no tip. The auto-sync start point, when it pointed past that message, moves by `count`, so it names the same
+message. Run again, it adds places only when the tip moved past the gap. **Remove padding** takes every gap out and
+moves the start point back.
+
+The gap rides with the message: a branch copies it, a summary that stands for the message keeps it, and
+`chat.placeholdersOf()` gives its places along with the message's, so an archive keeps the numbers. Deleting that
+message, or a Flatten that drops it, takes the gap with it, and the page offers to line up again. Lining up waits while
+auto-sync or a Vectorize Content run reads the chat, and refuses a message a summarizer gave as a copy, which keeps no
+change ([numbering-gap.js](../../src/features/eventbase/numbering-gap.js), [numbering-gap-core.js](../../src/features/eventbase/numbering-gap-core.js)).
+
 <details>
 <summary>The functions</summary>
 
@@ -507,6 +529,7 @@ These DOM events are VectFox's own signals between its pages. What other extensi
 | `src/features/eventbase/eventbase-fork.js`, `eventbase-fork-core.js` | The branch fork |
 | `src/features/settings-panel/settings-panel.js` | `refreshAutoSyncCheckbox`, the auto-sync switch's handler, and the event listeners |
 | `src/features/settings-panel/autosync-page-markup.js` | The status's words (`autoSyncStatusMarkup`) |
+| `src/features/eventbase/numbering-gap.js`, `numbering-gap-core.js` | Line up message numbers and Remove padding; `src/features/settings-panel/autosync-numbering-gap.js` draws their block |
 
 ## Things not to do
 

@@ -60,7 +60,7 @@ function asRecordedHash(hash) {
  * Every hash a record may hold a message under, as strings: its hash (hashSourceMessage) and, for a message without its
  * own `hash`, the hash of its whole text, markup and all, that earlier versions of VectFox recorded, when it differs.
  * An archived message's placeholder holds them already, in that order. A message counts as read when a record holds
- * any. `chat.messageHashesOf()` in the public API gives this list, for a summarizer to keep in a placeholder.
+ * any. `chat.placeholdersOf()` in the public API keeps this list in each placeholder it makes.
  *
  * @param {{ hash?: number|string, hashes?: Array<number|string>, archived?: boolean, name?: string, mes?: string }} message
  * @returns {string[]}
