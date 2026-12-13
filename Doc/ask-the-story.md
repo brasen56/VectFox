@@ -55,6 +55,21 @@ multiple matching dated duplicates are not treated as verified originals.
   pending and displayed answers. Pending metadata and vector reads may finish in the background,
   but their results cannot proceed to answer generation after cancellation.
 
+## Deep-dive diagnostics
+
+Enable **Raw LLM reply (deep-dive)** in Diagnostics and open the browser developer
+console to inspect `[Ask the Story]` entries. This uses the existing `raw_llm`
+toggle independently of the verbosity dropdown; it does not add another model call.
+Entries include the full dispatched prompt (with the exact bounded evidence JSON),
+the raw returned answer before validation, and the completion finish reason, including
+truncated replies. Rejected claims report their one-based claim number, sentence,
+references, invalid references, and validation reason. Malformed answers and provider
+failures report their stage or error. Original-source verification diagnostics separately
+identify the event reference, accepted claim numbers, source reference, and unavailable
+or unverified status/reason; unavailable originals do not invalidate stored summaries.
+These checks do not prove semantic support. Logs contain private question/story text;
+leave the toggle off normally and review/redact console output before sharing it.
+
 ## Known limits
 
 Bounded vector and lexical research can still miss relevant events. It is not an

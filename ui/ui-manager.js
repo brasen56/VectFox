@@ -1129,7 +1129,7 @@ export function renderSettings(containerId, settings, callbacks) {
                                 <input type="checkbox" id="VectFox_debug_domain_raw_llm" />
                                 <span>Raw LLM reply (deep-dive)</span>
                             </label>
-                            <small class="VectFox_hint">Log the raw LLM reply and parser candidate-array diagnostics per window. Very noisy — use only when investigating extraction/parse problems. Independent of the verbosity dropdown.</small>
+                            <small class="VectFox_hint">Log raw LLM replies and parser diagnostics, plus Ask the Story's sent prompt/evidence, pre-validation answer, finish reason, and claim/reference verification failures to the browser console. Very noisy; includes private story text. Independent of the verbosity dropdown.</small>
 
                             <label class="checkbox_label" for="VectFox_eventbase_debug_qdrant_backend" style="margin-top: 12px;">
                                 <input type="checkbox" id="VectFox_eventbase_debug_qdrant_backend" />

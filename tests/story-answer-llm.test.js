@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+const extension_settings = vi.hoisted(() => ({ vectfox: {} }));
+vi.mock('../../../../extensions.js', () => ({ extension_settings }));
 vi.mock('../core/llm-provider-call.js', () => ({ postChatCompletion: vi.fn(),
     resolveModelParameterStyle: () => ({ sendTemperature: false, tokenLimitParameter: 'max_completion_tokens' }) }));
 vi.mock('../core/generation-rate-limiter.js', () => ({ generationRateLimiter: { execute: vi.fn() },
@@ -9,11 +11,36 @@ import { completeStoryAnswer } from '../core/story-answer-llm.js';
 
 const settings = { chat_provider: 'openrouter', chat_model: 'model' };
 beforeEach(() => {
+    extension_settings.vectfox = { debug_verbosity: 'off', debug_domain: { raw_llm: false } };
     vi.clearAllMocks();
     generationRateLimiter.execute.mockImplementation(async work => work());
     postChatCompletion.mockResolvedValue({ content: '{}', finishReason: 'stop' });
 });
+afterEach(() => vi.restoreAllMocks());
 describe('Ask answer provider', () => {
+    it.each([false, true])('gates full prompt and untrimmed pre-validation reply behind raw_llm (%s)', async enabled => {
+        extension_settings.vectfox.debug_domain.raw_llm = enabled;
+        const consoleLog = vi.spyOn(console, 'log').mockImplementation(() => {});
+        const raw = '  not JSON at all  ';
+        postChatCompletion.mockResolvedValueOnce({ content: raw.trim(), finishReason: 'stop',
+            data: { choices: [{ message: { content: raw } }] } });
+        const prompt = 'Research data: {"evidence":[{"summary":"private story"}]}';
+        await completeStoryAnswer(prompt, settings);
+        if (!enabled) expect(consoleLog).not.toHaveBeenCalled();
+        else {
+            expect(consoleLog).toHaveBeenCalledWith(expect.stringContaining('Dispatched prompt'), prompt);
+            expect(consoleLog).toHaveBeenCalledWith(expect.stringContaining('before validation'), raw);
+            expect(consoleLog).toHaveBeenCalledWith(expect.stringContaining('finish reason'), 'stop');
+        }
+    });
+    it.each(['length', 'max_tokens'])('logs truncated raw answers before rejecting (%s)', async finishReason => {
+        extension_settings.vectfox.debug_domain.raw_llm = true;
+        const consoleLog = vi.spyOn(console, 'log').mockImplementation(() => {});
+        postChatCompletion.mockResolvedValueOnce({ content: '{"claims":', finishReason });
+        await expect(completeStoryAnswer('q', settings)).rejects.toMatchObject({ stage: 'output_truncation' });
+        expect(consoleLog).toHaveBeenCalledWith(expect.stringContaining('before validation'), '{"claims":');
+        expect(consoleLog).toHaveBeenCalledWith(expect.stringContaining('finish reason'), finishReason);
+    });
     it('uses the configured provider, shared rate gate, output cap and signal exactly once', async () => {
         const controller = new AbortController();
         expect(await completeStoryAnswer('question', settings, controller.signal)).toBe('{}');

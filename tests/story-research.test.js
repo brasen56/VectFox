@@ -1,4 +1,6 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
+const extension_settings = vi.hoisted(() => ({ vectfox: {} }));
+vi.mock('../../../../extensions.js', () => ({ extension_settings }));
 import { askStory, selectStoryEvents, validateStoryAnswer, STORY_LIMITS } from '../core/story-research.js';
 
 const event = (id, summary = 'Alex meets Ranger', extra = {}) => ({ event_id: id, event_ref: `ref:${id}`,
@@ -16,7 +18,49 @@ function fixture(events = [event('1')]) {
     return { api, complete: vi.fn(async () => content(['ref:1'])), setToken: value => { token = value; } };
 }
 
+beforeEach(() => {
+    extension_settings.vectfox = { debug_verbosity: 'off', debug_domain: { raw_llm: false } };
+});
+afterEach(() => vi.restoreAllMocks());
+
 describe('Ask the Story research', () => {
+    it.each([false, true])('logs the exact failed claim/reference only with raw_llm enabled (%s)', async enabled => {
+        extension_settings.vectfox.debug_domain.raw_llm = enabled;
+        const consoleLog = vi.spyOn(console, 'log').mockImplementation(() => {});
+        const f = fixture();
+        f.complete.mockResolvedValue(JSON.stringify({ status: 'answered', gap: '', claims: [
+            { sentence: 'Accepted citation.', event_refs: ['ref:1'] },
+            { sentence: 'Invented citation.', event_refs: ['ref:1', 'invented'] },
+        ] }));
+        await expect(askStory({ ...f, question: 'Alex' })).rejects.toMatchObject({ stage: 'invalid_citations' });
+        if (!enabled) expect(consoleLog).not.toHaveBeenCalled();
+        else expect(consoleLog).toHaveBeenCalledWith(expect.stringContaining('Claim/citation verification failed'), {
+            claimNumber: 2, sentence: 'Invented citation.', event_refs: ['ref:1', 'invented'],
+            invalidReferences: ['invented'], reason: 'Reference was not in the evidence sent to the model',
+        });
+    });
+    it.each([
+        [null, 'Missing or empty claim sentence'],
+        [{ sentence: 'x'.repeat(601), event_refs: ['ref:1'] }, 'Claim sentence exceeds 600 characters'],
+        [{ sentence: 'Claim', event_refs: null }, 'event_refs must be an array'],
+        [{ sentence: 'Claim', event_refs: [] }, 'Claim requires 1–8 event references'],
+    ])('explains invalid claim shape %#', (claim, reason) => {
+        extension_settings.vectfox.debug_domain.raw_llm = true;
+        const consoleLog = vi.spyOn(console, 'log').mockImplementation(() => {});
+        expect(() => validateStoryAnswer(JSON.stringify({ status: 'answered', gap: '', claims: [claim] }), [event('1')])).toThrow(reason);
+        expect(consoleLog).toHaveBeenCalledWith(expect.stringContaining('verification failed'), expect.objectContaining({ claimNumber: 1, reason }));
+    });
+    it('logs unavailable original references separately without rejecting accepted claims', async () => {
+        extension_settings.vectfox.debug_domain.raw_llm = true;
+        const consoleLog = vi.spyOn(console, 'log').mockImplementation(() => {});
+        const f = fixture();
+        f.api.resolveSources.mockResolvedValue({ ok: true, sources: [{ ref: 'source:1', status: 'unresolved', reason: 'cross_chat_unavailable' }] });
+        expect(await askStory({ ...f, question: 'Alex' })).toMatchObject({ status: 'answered' });
+        expect(consoleLog).toHaveBeenCalledWith(expect.stringContaining('Original-source verification unavailable'), {
+            event_ref: 'ref:1', claimNumbers: [1], reason: 'Original source not verified',
+            sources: [{ ref: 'source:1', status: 'unresolved', reason: 'cross_chat_unavailable' }],
+        });
+    });
     it.each([
         ['provider', new Error('HTTP 429: rate limited')],
         ['malformed_json', 'not JSON'],

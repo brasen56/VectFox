@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../core/story-answer-llm.js', () => ({ completeStoryAnswer: vi.fn() }));
 vi.mock('../core/llm-provider-call.js', () => ({ postChatCompletion: vi.fn(), resolveModelParameterStyle: () => ({}) }));
-vi.mock('../core/log.js', () => ({ log: { verbose: vi.fn() } }));
+vi.mock('../core/log.js', () => ({ log: { verbose: vi.fn(), domain: vi.fn(), domainEnabled: () => false } }));
 import { completeStoryAnswer } from '../core/story-answer-llm.js';
 import { postChatCompletion } from '../core/llm-provider-call.js';
 import { generationRateLimiter } from '../core/generation-rate-limiter.js';

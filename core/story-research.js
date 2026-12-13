@@ -1,4 +1,6 @@
 /** Bounded research selection, independent of injection Top-K and recency. */
+import { log } from './log.js';
+
 export const STORY_LIMITS = Object.freeze({ candidates: 200, evidence: 40, evidenceChars: 24000,
     questionChars: 4000, claims: 20, sentenceChars: 600, outputChars: 16000, calls: 1 });
 
@@ -93,11 +95,20 @@ export function validateStoryAnswer(content, evidence) {
         || typeof parsed.gap !== 'string' || parsed.gap.length > 1000
         || (parsed.status === 'no_evidence' ? parsed.claims.length !== 0 : !parsed.claims.length)
         || (parsed.status !== 'answered' && !parsed.gap.trim())) throw new StoryResearchError('malformed_json', 'Malformed answer structure');
-    for (const claim of parsed.claims) {
-        if (!claim || typeof claim.sentence !== 'string' || !claim.sentence.trim()
-            || claim.sentence.length > STORY_LIMITS.sentenceChars || !Array.isArray(claim.event_refs)
-            || !claim.event_refs.length || claim.event_refs.length > 8
-            || claim.event_refs.some(ref => !refs.has(ref))) throw new StoryResearchError('invalid_citations', 'Invalid or unsupported citation');
+    for (const [index, claim] of parsed.claims.entries()) {
+        let reason;
+        if (!claim || typeof claim.sentence !== 'string' || !claim.sentence.trim()) reason = 'Missing or empty claim sentence';
+        else if (claim.sentence.length > STORY_LIMITS.sentenceChars) reason = 'Claim sentence exceeds 600 characters';
+        else if (!Array.isArray(claim.event_refs)) reason = 'event_refs must be an array';
+        else if (!claim.event_refs.length || claim.event_refs.length > 8) reason = 'Claim requires 1–8 event references';
+        else if (claim.event_refs.some(ref => !refs.has(ref))) reason = 'Reference was not in the evidence sent to the model';
+        if (reason) {
+            if (log.domainEnabled('raw_llm')) log.domain('raw_llm', 'trace', '[Ask the Story] Claim/citation verification failed:', {
+                claimNumber: index + 1, sentence: claim?.sentence ?? null, event_refs: claim?.event_refs ?? null,
+                invalidReferences: Array.isArray(claim?.event_refs) ? claim.event_refs.filter(ref => !refs.has(ref)) : [], reason,
+            });
+            throw new StoryResearchError('invalid_citations', `Invalid or unsupported citation in claim ${index + 1}: ${reason}`);
+        }
     }
     return { status: parsed.status, claims: parsed.claims.map(c => ({ sentence: c.sentence, event_refs: [...new Set(c.event_refs)] })), gap: parsed.gap };
 }
@@ -160,6 +171,7 @@ Research data: ${JSON.stringify({ question, evidence: evidence.map(storyEvidence
         // Never retain results after cancellation, disablement, or a scope switch.
         check(token);
         failure = error instanceof StoryResearchError ? error : new StoryResearchError('provider', error.message, error);
+        log.domain('raw_llm', 'trace', '[Ask the Story] Answer rejected:', { stage: failure.stage, message: failure.message });
     }
     const allReferences = evidence.flatMap(event => event.source_refs || []);
     const references = allReferences.slice(0, 500);
@@ -171,6 +183,19 @@ Research data: ${JSON.stringify({ question, evidence: evidence.map(storyEvidence
     }
     check(token);
     if (!resolved.ok && resolved.error?.code === 'stale_scope') throw new Error('Story scope changed. Ask again.');
+    if (log.domainEnabled('raw_llm')) {
+        const sourceByRef = new Map((resolved.ok ? resolved.sources : []).map(source => [source.ref, source]));
+        for (const event of evidence) {
+            const failed = (event.source_refs || []).filter(ref => sourceByRef.get(ref.ref)?.status !== 'verified');
+            if (!event.source_refs?.length || failed.length) log.domain('raw_llm', 'trace', '[Ask the Story] Original-source verification unavailable:', {
+                event_ref: event.event_ref,
+                claimNumbers: (answer?.claims || []).flatMap((claim, index) => claim.event_refs.includes(event.event_ref) ? [index + 1] : []),
+                reason: !event.source_refs?.length ? 'No stored source references' : 'Original source not verified',
+                sources: failed.map(ref => ({ ref: ref.ref, status: sourceByRef.get(ref.ref)?.status ?? 'unresolved',
+                    reason: sourceByRef.get(ref.ref)?.reason ?? resolved.error?.message ?? 'Source not returned or resolution limit reached' })),
+            });
+        }
+    }
     coverage.sources_unavailable = !resolved.ok || references.length < allReferences.length
         || evidence.some(event => !event.source_refs?.length) || resolved.sources.some(source => source.status !== 'verified');
     if (!resolved.ok) coverage.source_resolution_error = resolved.error.message;
