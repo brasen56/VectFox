@@ -168,6 +168,15 @@ describe('runSummarizerInjection', () => {
         expect(text).toBe('<VectFoxSummarizer>\n(3 turns ago) B\n(2 turns ago) C\n(latest turn) D\n</VectFoxSummarizer>');
     });
 
+    it('takes the newest by story date under that order, in a chat whose numbers are mixed up', async () => {
+        const dated = (end, text, day) => ev(end, text, { event_id: text, source_window_start: end - 1, created_at: end, DateTime: `1500-07-0${day}T10:00:00.000Z` });
+        mocks.listChunks.mockResolvedValue({ items: [dated(900, 'first day', 1), dated(10, 'third day', 3), dated(400, 'second day', 2)] });
+        await runSummarizer(SETTINGS({ summarizer_injection_count: 2, eventbase_timeline_source: 'story_time' }));
+        expect(lastInjected()[1]).toBe('<VectFoxSummarizer>\n(2 turns ago) second day\n(latest turn) third day\n</VectFoxSummarizer>');
+        await runSummarizer(SETTINGS({ summarizer_injection_count: 2 }));
+        expect(lastInjected()[1]).toContain('(latest turn) first day');
+    });
+
     it('events sharing a source_window_end (multiple per turn) share one recency label', async () => {
         // Two events at 2119 (same turn) + one at 2113. Both 2119s must read "latest turn".
         mocks.listChunks.mockResolvedValue({ items: [ev(2119, 'A'), ev(2113, 'C'), ev(2119, 'B')] });

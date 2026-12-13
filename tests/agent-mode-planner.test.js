@@ -9,6 +9,7 @@
  *   - the turn reports which searches answered and what became of each event,
  *   - there is no second rerank,
  *   - the planner runs alongside the pre-search, and sees none of its hits,
+ *   - with events ordered by story date, the pre-search and the planner's events share one order, read from one listing,
  *   - a failed planner or query leaves the turn with what still works, and every degrade is announced,
  *   - added events pass the same filters and duplicate rule as the pre-search's,
  *   - the planner's call and each query's embedding and searches are steps of the turn's timed run: the run's end
@@ -18,11 +19,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const queryCollectionMock = vi.fn();
+const listChunksMock = vi.fn();
 const getQueryVectorMock = vi.fn();
 const getChunkMock = vi.fn();
 vi.mock('../src/features/vector-backend/index.js', () => ({
     queryCollection: (...args) => queryCollectionMock(...args),
-    listChunks: vi.fn(),
+    listChunks: (...args) => listChunksMock(...args),
     getChunk: (...args) => getChunkMock(...args),
     getQueryVector: (...args) => getQueryVectorMock(...args),
     getBackendForCollection: vi.fn(),
@@ -148,6 +150,41 @@ beforeEach(() => {
     entityMerges = {};
     rateLimiterExecuteMock.mockReset();
     rateLimiterExecuteMock.mockImplementation(call => call());
+});
+
+describe('Agent Mode with events ordered by story date', () => {
+    const byDate = { ...agentOn, eventbase_timeline_source: 'story_time' };
+    const dated = (id, start, day) => event(id, { source_window_start: start, source_window_end: start + 9, created_at: start, DateTime: `1500-07-${day}T10:00:00.000Z` });
+    const stored = [dated('first', 900, '01'), dated('second', 400, '05'), dated('third', 10, '09')];
+    beforeEach(() => {
+        listChunksMock.mockReset().mockResolvedValue({ items: stored.map((item, i) => ({ hash: i + 1, text: item.text, metadata: { ...item, eventbase: true } })) });
+        planReturns({ queries: ['only query'] });
+        hitsReturn({ 'only query': [stored[2], stored[0], stored[1]] });
+    });
+    const numbersOf = events => Object.fromEntries(events.filter(item => !item.event_id.startsWith('kept')).map(item => [item.event_id, item.source_window_start]));
+
+    it('gives the pre-search and the planner\'s events the story\'s numbers, from one listing', async () => {
+        const result = await callAgent(byDate);
+        expect(numbersOf(result.events)).toEqual({ first: 0, second: 10, third: 20 });
+        expect(listChunksMock).toHaveBeenCalledTimes(1);
+        const order = await retrieveEventsMock.mock.calls[0][0].storyOrder.ready;
+        expect(order.place({ ...stored[0], _sortFrame: COLLECTION }).source_window_start).toBe(0);
+        expect(order.lengthOf({ _sortFrame: COLLECTION })).toBe(30);
+        expect(order.lengthOf({ _sortFrame: 'an archive' })).toBeUndefined();
+    });
+
+    it('reads no listing by message number, and keeps the message numbers when the listing fails or is cut short', async () => {
+        expect(numbersOf((await callAgent()).events)).toEqual({ first: 900, second: 400, third: 10 });
+        expect(listChunksMock).not.toHaveBeenCalled();
+        listChunksMock.mockRejectedValue(new Error('Qdrant answered 500'));
+        expect(numbersOf((await callAgent(byDate)).events)).toEqual({ first: 900, second: 400, third: 10 });
+        vi.useFakeTimers();
+        listChunksMock.mockImplementation((collection, settings, { signal }) => untilCancelled(signal));
+        const pending = callAgent({ ...byDate, agentic_retrieval_query_timeout_ms: 2000 });
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(numbersOf((await pending).events)).toEqual({ first: 900, second: 400, third: 10 });
+        vi.useRealTimers();
+    });
 });
 
 describe('Agent Mode seats', () => {

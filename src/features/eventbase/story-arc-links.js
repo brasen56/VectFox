@@ -38,6 +38,7 @@ import {
     STORY_LINK_PROMPT,
     buildStoryLinkMessage,
     buildStoryLinksFile,
+    countLinksToLaterEvents,
     earlierEventsOf,
     estimateStoryLinkPass,
     inTimelineOrder,
@@ -51,6 +52,7 @@ import {
     shouldLinkNewEvents,
 } from './story-arc-links-core.js';
 import { listStoryEvents } from './story-arc-retrieval.js';
+import { compareMessageAndStoryOrder, inChosenNumbers, isOrderedByStoryTime, withStoredNumbers } from './story-time-core.js';
 
 /** A thinking model's slowest calls took over 200 seconds on one pass, and a failed call gets one more try. */
 const LINK_TIMEOUT_MS = 180000;
@@ -64,6 +66,9 @@ const NEW_EVENT_PARALLEL_CALLS = 3;
 const LINK_WRITES_AT_ONCE = LINK_PARALLEL_CALLS_MAX;
 /** Hits a new event's candidates come from. Older events far outnumber newer ones, so few hits are lost as later events. */
 const NEW_EVENT_POOL_SIZE = 40;
+
+/** The message an event was read from, for the log and the progress panel, whatever orders the events. */
+const messageOf = event => withStoredNumbers(event).source_window_start;
 
 /** One LLM decision, without storing it. Events with nothing earlier need no call. */
 async function _decideLinks(event, candidates, llmConnection, settings) {
@@ -143,7 +148,7 @@ async function _linkEvents({ events, parallelCalls, findCandidates, collectionId
     let next = 0;
     const linkOneEvent = async (event) => {
         const candidates = await findCandidates(event);
-        const label = `The event at message ${event.source_window_start}`;
+        const label = `The event at message ${messageOf(event)}`;
         const decision = await _tryTwice(() => _decideLinks(event, candidates, llmConnection, settings), `${label}: its link decision`);
         // Only the write is tried again here, so a failed write never pays for a second decision.
         await _tryTwice(() => _storeEventLinks(collectionId, event, decision.links, settings), `${label}: storing its links`);
@@ -191,14 +196,15 @@ export async function readLinkModelPrice(settings) {
 /** A collection's stored events with their stored vectors, in timeline order, for decisions made from those vectors. */
 async function _readEventsWithVectors(collectionId, settings) {
     const chunks = await fetchPortableChunks(collectionId, settings);
-    return inTimelineOrder(chunks
+    const events = chunks
         .filter(chunk => chunk.metadata?.eventbase === true)
         .map(chunk => ({
             ...chunk.metadata,
             text: chunk.text,
             _hash: Number(chunk.hash),
             vector: Array.isArray(chunk.vector) ? Float32Array.from(chunk.vector) : null,
-        })));
+        }));
+    return inTimelineOrder(inChosenNumbers(events, settings));
 }
 
 /**
@@ -219,7 +225,7 @@ function _candidatesFromStoredVectors(event, orderedEvents) {
  * The chat's collection in use and its stored events, or what stands in the way. StoryArc reads the collection in
  * use alone, from the one route every reader asks (collectionInUse): with none in use it has no events and no links,
  * and `noneInUse` holds the route's answer, for a caller to say why in its own words (D18 of
- * vectfox-multi-collection-per-chat.md).
+ * vectfox-multi-collection-per-chat.md). The events come under the numbers the Event order setting asks for.
  *
  * @param {object} settings
  * @returns {Promise<{problem: string, noneInUse?: object}|{collectionId: string, registryKey: string, name: string, events: object[]}>}
@@ -235,7 +241,7 @@ export async function readChatStoryEvents(settings) {
     const events = await listStoryEvents(collection.collectionId, settings);
     if (!events) return { problem: 'Could not read this chat\'s events. See the console.' };
     if (!events.length) return { problem: 'This chat has no stored events yet.' };
-    return { collectionId: collection.collectionId, registryKey: collection.registryKey, name: collection.name, events };
+    return { collectionId: collection.collectionId, registryKey: collection.registryKey, name: collection.name, events: inChosenNumbers(events, settings) };
 }
 
 /**
@@ -243,8 +249,10 @@ export async function readChatStoryEvents(settings) {
  *
  * @param {object} settings
  * @param {number} [parallelCalls] - Events decided at once, from the tab's Events at once
- * @returns {Promise<{problem: string, noneInUse?: object}|{collectionId: string, collectionName: string, coverage: object, allEstimate: object, undecidedEstimate: object, model: string}>}
- *   noneInUse: the chat has collections and none in use (collectionInUse), so the pass would send nothing
+ * @returns {Promise<{problem: string, noneInUse?: object}|{collectionId: string, collectionName: string, coverage: object, allEstimate: object, undecidedEstimate: object, model: string, orderWarning: string}>}
+ *   noneInUse: the chat has collections and none in use (collectionInUse), so the pass would send nothing.
+ *   orderWarning: what to change first or pick, as the pass, or the links there, go by mixed-up message numbers; '' when
+ *   nothing is wrong
  */
 export async function describeStoryLinkPass(settings, parallelCalls = LINK_PARALLEL_CALLS_DEFAULT) {
     const { problem, noneInUse, collectionId, name, events } = await readChatStoryEvents(settings);
@@ -260,7 +268,19 @@ export async function describeStoryLinkPass(settings, parallelCalls = LINK_PARAL
         allEstimate: estimateStoryLinkPass(coverage.totalCount, price, parallelCalls),
         undecidedEstimate: estimateStoryLinkPass(coverage.totalCount - coverage.decidedCount, price, parallelCalls),
         model: settings.story_arc_link_model,
+        orderWarning: linkOrderWarningOf(events, settings),
     };
+}
+
+/** What a link pass should know about the order of a chat's events, '' when nothing is wrong. */
+function linkOrderWarningOf(events, settings) {
+    if (!isOrderedByStoryTime(settings)) {
+        return compareMessageAndStoryOrder(events).isOutOfOrder
+            ? 'This chat\'s message numbers are not in story order, so links would join the wrong events. Set Event order to Story date on the ChatHistory page first.'
+            : '';
+    }
+    const count = countLinksToLaterEvents(events);
+    return count ? `${count} ${count === 1 ? 'link points' : 'links point'} to a later event, as made by message number. Replace the links of all events to put that right.` : '';
 }
 
 /**
@@ -307,7 +327,7 @@ export async function runStoryLinkPass({ collectionId, settings, shouldRelinkDec
             llmConnection,
             settings,
             shouldStop: () => isStopRequested,
-            onEventFailed: (event, err) => progressTracker.addError(`Message ${event.source_window_start}: ${err?.message || err}`),
+            onEventFailed: (event, err) => progressTracker.addError(`Message ${messageOf(event)}: ${err?.message || err}`),
             onEventFinished: (tally) => {
                 // The panel works out its speed and what is left from this count. Status goes last, since this call replaces it.
                 progressTracker.updateEmbeddingProgress(tally.finishedCount, toLink.length);
@@ -362,8 +382,9 @@ export async function linkNewStoryEvents({ collectionId, newEventIds, settings }
             log.warn(`[VectFox-StoryArc] New events were not linked: ${llmConnection.problem ?? llmConnection.reason}`);
             return;
         }
-        const events = await listStoryEvents(collectionId, settings);
-        if (!events) return;
+        const storedEvents = await listStoryEvents(collectionId, settings);
+        if (!storedEvents) return;
+        const events = inChosenNumbers(storedEvents, settings);
         const newIds = new Set(newEventIds);
         const newEvents = inTimelineOrder(events.filter(event => newIds.has(event.event_id)));
         if (!shouldLinkNewEvents(events.filter(event => !newIds.has(event.event_id)))) {
@@ -388,7 +409,7 @@ export async function linkNewStoryEvents({ collectionId, newEventIds, settings }
             collectionId,
             llmConnection,
             settings,
-            onEventFailed: (event, err) => log.warn(`[VectFox-StoryArc] The new event at message ${event.source_window_start} was not linked:`, err),
+            onEventFailed: (event, err) => log.warn(`[VectFox-StoryArc] The new event at message ${messageOf(event)} was not linked:`, err),
         });
         if (failedCount) {
             log.warn(`[VectFox-StoryArc] ${failedCount} of ${newEvents.length} new events were not linked${stopReason ? `, and linking stopped: ${stopReason}` : ''}. The StoryArc tab's button can retry them.`);
@@ -443,7 +464,7 @@ export async function linkEventsReadAgain({ collectionId, newEventIds, eventIdsW
             llmConnection,
             settings,
             shouldStop,
-            onEventFailed: (event, err) => progressTracker.addError(`Message ${event.source_window_start}: ${err?.message || err}`),
+            onEventFailed: (event, err) => progressTracker.addError(`Message ${messageOf(event)}: ${err?.message || err}`),
             onEventFinished: (stepTally) => {
                 progressTracker.updateEmbeddingProgress(stepTally.finishedCount, toLink.length);
                 progressTracker.updateProgress(stepTally.finishedCount, `${stepTally.linkedCount} events linked, ${stepTally.failedCount} failed`);

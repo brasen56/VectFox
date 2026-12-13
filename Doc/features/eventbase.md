@@ -9,6 +9,7 @@ EventBase is how VectFox remembers. It reads your chat a few messages at a time,
 - [Next to the other ways to remember](#next-to-the-other-ways-to-remember)
 - [What goes into the prompt](#what-goes-into-the-prompt)
 - [The settings](#the-settings)
+- [When a chat's numbers are mixed up](#when-a-chats-numbers-are-mixed-up)
 
 ## Events, not summaries
 
@@ -129,12 +130,13 @@ The **EventBase extraction prompt** card holds the prompt itself, if you really 
 <details>
 <summary>Which events come back</summary>
 
-The **EventBase retrieval** card, all but **Injection format** in the **Advanced** view:
+The **EventBase retrieval** card, all but **Injection format** and **Event order** in the **Advanced** view:
 
 - **Events per reply**: how many go into the prompt for each reply, after the ranking.
 - **Min importance to retrieve**: events rated below this never come back.
 - **Similarity threshold**: events less similar to the search than this are dropped. 0 keeps them all.
 - **Injection format**, above.
+- **Event order**: what decides which event came first, its message number or its story date. Leave it on **Message number**, unless [the numbers are mixed up](#when-a-chats-numbers-are-mixed-up).
 
 The **EventBase re-rank weights** card, in the **Advanced** view, sets how each event scores. The 4 weights add up to 1:
 
@@ -146,6 +148,29 @@ The **EventBase re-rank weights** card, in the **Advanced** view, sets how each 
 On the **Core** page, the **Retrieval** card has a few more, in the **Advanced** view: **Query depth**, how many recent messages make up the search text, **Start after**, how long a chat has to be before memories go in, and **Skip visible events**, which drops events from the last few messages, since the AI still reads those itself.
 
 </details>
+
+## When a chat's numbers are mixed up
+
+Every event remembers which messages it came from, and VectFox takes a smaller number for earlier in the story. On a normal chat that's always right.
+
+But say you flatten a long chat, rebuild it, or have it read again. Now a brand-new scene can get the same numbers as one from months ago. The search still finds the right events, but the AI is told that last week came after today. On 1 real chat like that, about half of the event pairs in a block were in the wrong order. That's as good as a coin flip.
+
+So the **Event order** setting, on the **ChatHistory** page, can go by **Story date** instead: the date each event happened on in your story. These all follow it:
+
+- The order the AI reads the events in, in the search's block, StoryArc's and Summarizer Injection's.
+- **Recency**, so the newest events of the story score higher, not the highest numbers.
+- **Skip visible events**. It reads the time stamps in your last messages, like `[8:15 PM, September 17, 1987]`, and drops the events from that stretch of the story.
+- StoryArc's links, and which new events Entity-Lore's catch-ups read.
+
+Nothing stored changes, so you can switch back whenever you want. A few things to know:
+
+- **Your story needs dates.** If no event has one, everything goes by message number, as before.
+- **A missing or wrong date is fine.** An event without a date goes by the events read right beside it. And if the AI wrote 2024 in a story set in 2000, the year is put right, as long as the day fits the events around it.
+- **A flashback moves to when it happened.** A scene from 10 years ago, with its own date, comes before today's.
+- **Links keep the order they were made in.** So switch first, then press **Regenerate links** and pick the choice that replaces them all. Its popup warns you when the order looks wrong.
+- **Each reply reads the chat's whole event list**, next to the search. StoryArc mode reads the same list anyway, so with it on, nothing is added. If the list can't be read in time, that reply goes by message number.
+
+The **Query Tester** says which order a search used.
 
 Next: [The search](search.md), for how the right events are found.
 

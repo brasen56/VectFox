@@ -160,16 +160,17 @@ export async function listStoryEvents(collectionId, settings) {
 }
 
 /**
- * A recipe's listing of one collection, as a step of the turn's run with the Search timeout as its own limit. One that
- * fails, or passes its limit, gives null, which keeps the pre-search; the run's end throws RunEndedError.
+ * A turn's listing of one collection, as a step of its run with its own limit, for a recipe or for the turn's story
+ * order (story-order.js). One that fails, or passes its limit, gives null, which keeps the pre-search and the message
+ * numbers; the run's end throws RunEndedError.
  *
  * @param {import('../../shared/timed-run.js').TimedRun} run
  * @param {string} collectionId
  * @param {object} settings - The EventBase search's settings (eventSearchSettings)
- * @param {number} queryTimeoutMs - The AgentMode page's Search timeout
+ * @param {number} queryTimeoutMs - A recipe's is the AgentMode page's Search timeout
  * @returns {Promise<object[]|null>}
  */
-function _listStoryEventsInRun(run, collectionId, settings, queryTimeoutMs) {
+export function listStoryEventsInRun(run, collectionId, settings, queryTimeoutMs) {
     return run.step({
         kind: STEP_KINDS.databaseListing,
         label: 'listing the chat\'s events for StoryArc',
@@ -231,11 +232,13 @@ async function _cutLongBlock({ shape, keptNames, events, poolEvents, storedEvent
  *
  * @param {object} params - The retrieval params (see retrieveEvents)
  * @param {string|null} params.storyArcCollectionKey - The chat's collection in use; null when none is, and no recipe runs
+ * @param {ReturnType<typeof import('./story-order.js').startStoryOrder>} [params.storyOrder] - The turn's story order,
+ *   whose listing the recipe reads too
  * @param {import('../../shared/timed-run.js').TimedRun} params.run - The turn's run
  * @returns {{queryText: string, ebSettings: object, merges: Record<string, string[]>, listing: Promise<(object[]|null)[]>, pools: Promise<object[][]>|null, reading: {run: import('../../shared/timed-run.js').TimedRun, failedSearches: unknown[], queryTimeoutMs: number}, failedSearches: unknown[]}|null} null when no recipe could run
  */
 export function startStoryRecipeReads(params) {
-    const { keywordQuery, searchText, settings, storyArcCollectionKey, skipLiveQuery, run } = params;
+    const { keywordQuery, searchText, settings, storyArcCollectionKey, skipLiveQuery, storyOrder, run } = params;
     const queryText = keywordQuery || searchText;
     if (skipLiveQuery || !storyArcCollectionKey || !queryText) return null;
     const storyCollectionIds = [storyArcCollectionKey];
@@ -243,7 +246,8 @@ export function startStoryRecipeReads(params) {
     const merges = readEntityMerges(storyCollectionIds);
     const failedSearches = [];
     const reading = { run, failedSearches, queryTimeoutMs: resolveAgenticQueryTimeoutMs(settings) };
-    const listing = Promise.all(storyCollectionIds.map(collectionId => _listStoryEventsInRun(run, collectionId, ebSettings, reading.queryTimeoutMs)));
+    const listing = Promise.all(storyCollectionIds.map(collectionId => storyOrder?.listingOf(collectionId)
+        ?? listStoryEventsInRun(run, collectionId, ebSettings, reading.queryTimeoutMs)));
     const pools = hasEntityMerges(merges) ? null : _queryPools(storyCollectionIds, queryText, ebSettings, reading);
     listing.catch(_noteUnreadReadFailure);
     pools?.catch(_noteUnreadReadFailure);
@@ -282,8 +286,10 @@ export async function retrieveStoryRecipeEvents(route, params) {
     if (stored.includes(null)) {
         return { events: [], blockShape: route.shape, ruleName: STORY_ROUTE_RULE.LISTING_FAILED, cutRuleName: '', pickedThreadCount: 0, entityNames: [] };
     }
+    const order = params.storyOrder ? await params.storyOrder.ready : null;
     const writeName = buildEntityNameWriter(merges, stored.flat());
-    const readable = events => (isMerging ? withKeptEntityNames(events, writeName) : events);
+    const inOrder = events => (order ? events.map(order.place) : events);
+    const readable = events => (isMerging ? withKeptEntityNames(inOrder(events), writeName) : inOrder(events));
     const poolEvents = readable(_mergeHitsByPlace(pools));
     const storedEvents = readable(stored.flat());
     const keptNames = { question: writeName(queryText), subject: writeName(route.subject) };
@@ -293,7 +299,7 @@ export async function retrieveStoryRecipeEvents(route, params) {
 
     const minImportance = settings.eventbase_retrieval_min_importance || 1;
     const important = dedupeEventsByIdentity(selection.events).filter(event => event.importance == null || event.importance >= minImportance);
-    const block = inTimelineOrder(removeEventsVisibleInContext(important, { chatLength, settings, skipContextDedup }));
+    const block = inTimelineOrder(removeEventsVisibleInContext(important, { chatLength, settings, skipContextDedup, order }));
     const lineCount = storyBlockLimits(storedEvents.length, blockScale).lineCount;
     const { events, cutRuleName } = await _cutLongBlock({ shape: route.shape, keptNames, events: block, poolEvents, storedEvents, chooseBlockEvents, shouldCutByRule, lineCount });
     // A current-state question has no recipe without links, which is a different reason from finding nothing.
@@ -333,7 +339,10 @@ export async function findStoryWebEvents({ question, collectionKey, storedEvents
         log.warn(`[VectFox-StoryArc] Query failed (${collectionKey}):`, error);
         return NO_HITS;
     });
-    const poolEvents = withKeptEntityNames(await _queryPool(collectionKey, searchText, STORY_POOL_SIZE, ebSettings, searchPiece), writeName);
+    // A hit the page listed is read as listed, under the numbers the Event order setting asks for.
+    const storedByHash = new Map(storedEvents.map(event => [event._hash, event]));
+    const hits = (await _queryPool(collectionKey, searchText, STORY_POOL_SIZE, ebSettings, searchPiece)).map(hit => storedByHash.get(hit._hash) ?? hit);
+    const poolEvents = withKeptEntityNames(hits, writeName);
     const { events } = selectStoryRecipeEvents({ shape: 'chain', subject: '', storedEvents: withKeptEntityNames(storedEvents, writeName), poolEvents, pickedThreads: [], blockScale: settings.story_arc_block_scale });
     return {
         closestHashes: poolEvents.slice(0, STORY_WEB_CLOSEST_COUNT).map(event => event._hash),

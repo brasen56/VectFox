@@ -65,7 +65,7 @@ export { isStoryArcActive } from './story-arc-core.js';
 export { readEntityMerges, shownEntityRows } from './story-arc-entities.js';
 export { buildEntityNameWriter, eventsNamingEntity, filterEntities, holdsName, listEntities, withKeptEntityNames } from './story-arc-entity-core.js';
 export { readStoryLanguage } from './story-language.js';
-export { STORY_LINKS_FILE_TYPE, describeStoryLinkCoverage, describeStoryLinksImport, inTimelineOrder, linkParallelCallsOf, timelineValueOf } from './story-arc-links-core.js';
+export { STORY_LINKS_FILE_TYPE, describeStoryLinkCoverage, describeStoryLinksImport, inTimelineOrder, linkParallelCallsOf } from './story-arc-links-core.js';
 export {
     buildCollectionLinksFile,
     deleteStoryLinks,
@@ -80,6 +80,7 @@ export {
 } from './story-arc-links.js';
 export { linkEstimateText, linkPassChoices, storyArcPageMarkup, storyLinkPill, storyLinkStatusMarkup } from './story-arc-page-markup.js';
 export { hideStoryArcPage, showStoryArcPage, wireStoryArcPage } from './story-arc-page.js';
+export { TIMELINE_SOURCE, isOrderedByStoryTime, placesOfEvent } from './story-time-core.js';
 export {
     buildSummarizerInjection,
     refreshWorldInfoEntryDepthCache,

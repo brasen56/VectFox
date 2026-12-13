@@ -340,6 +340,7 @@ const defaultSettings = {
     eventbase_retrieval_min_importance: 1,        // Minimum importance for retrieval
     eventbase_score_threshold: 0,                 // Similarity floor for every event search (ChatHistory page → EventBase retrieval); 0 keeps every match
     eventbase_injection_format: 'densetext',      // Injection format: 'densetext' or 'jsonarray'
+    eventbase_timeline_source: 'message',         // What orders events: 'message' (their message numbers) or 'story_time' (the date each happened on), for a chat whose numbers were mixed up by a flatten or another read
     eventbase_retrieval_filters_enabled: true,
     eventbase_autosync_popup: true,               // Show popup toast when auto-sync extraction runs
     autosync_show_progress_modal: false,          // Show progress modal popup during auto-sync (default: silent)

@@ -8,6 +8,7 @@
  *   - stored links are walked once a chat has them,
  *   - a thread question asks the link model which threads to add, by label, and survives its failure,
  *   - a long block is cut by the link model with a prompt for its shape, and survives its failure,
+ *   - with events ordered by story date, a block comes in that order from the turn's one listing,
  *   - ordinary turns, router failures, a failed listing and empty recipes keep the pre-search,
  *   - with Agent Mode on too, its planner adds to those turns until the chat has its links, and is not asked after,
  *   - a router that fails, or answers with no shape it knows, is a failed search the turn reports with the yellow toast,
@@ -452,6 +453,26 @@ describe('retrieveEventsForTurn with StoryArc mode', () => {
         expect(postChatCompletionMock).toHaveBeenCalledTimes(1);
         expect(routerCalls()[0][0].feature).toBe('storyarc');
         expect(retrieveEventsMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('orders its block by story date, from the one listing the turn reads, and lets a story web search do so too', async () => {
+        const dated = (start, day) => event(start, `event at ${start}`, { source_window_end: start + 9, created_at: start, DateTime: `1500-07-0${day}T10:00:00.000Z` });
+        const stored = [dated(900, 1), dated(400, 5), dated(10, 9)];
+        const textsOf = events => events.map(item => item.text);
+        llmReplies({ shape: 'chain', subject: 'Nora' });
+        queryReturns(stored);
+        listReturns(stored);
+        const result = await retrieveEventsForTurn({ ...baseParams, liveCollectionIds: [COLLECTION], settings: { ...storyArcOn, eventbase_timeline_source: 'story_time' } });
+        expect(result.storyArcShape).toBe('chain');
+        expect(textsOf(result.events)).toEqual(['event at 900', 'event at 400', 'event at 10']);
+        expect(listChunksMock).toHaveBeenCalledTimes(1);
+
+        llmReplies({ shape: 'chain', subject: 'Nora' });
+        expect(textsOf((await callAgent(storyArcOn)).events)).toEqual(['event at 10', 'event at 400', 'event at 900']);
+
+        const listed = [0, 10, 20].map((place, i) => ({ ...stored[i], _hash: stored[i].source_window_start, source_window_start: place, timeline_sort_key: place * 10000 }));
+        const found = await findStoryWebEvents({ question: 'How?', collectionKey: COLLECTION, storedEvents: listed, merges: {}, settings: storyArcOn });
+        expect(found.reachedHashes).toEqual([900, 400, 10]);
     });
 
     it('asks the router at low effort when Core\'s thinking switch is off, as some models reject none', async () => {

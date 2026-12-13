@@ -10,6 +10,8 @@
  *     again, the new events among its candidates, each step on the panel with its own count,
  *   - a links file reads and writes a collection's links with no LLM call,
  *   - deleting a collection's links leaves its events undecided, with no LLM call,
+ *   - under story dates, an event is linked only to events earlier in the story, from a pass, as it is read and when
+ *     read again, and a pass by message number is warned of when the dates say the numbers are mixed up,
  *   - a link write waits while a text edit of the collection's events holds it, as that edit writes the whole point.
  */
 
@@ -290,6 +292,53 @@ describe('runStoryLinkPass', () => {
         resolveLinkConfigMock.mockReturnValueOnce({ ok: false, reason: 'missing_model' });
         await expect(runStoryLinkPass({ collectionId: COLLECTION, settings, shouldRelinkDecided: true })).rejects.toThrow('missing_model');
         expect(progressMock.show).not.toHaveBeenCalled();
+    });
+});
+
+describe('with events ordered by story date', () => {
+    const byDate = { ...settings, eventbase_timeline_source: 'story_time' };
+    /** Day 1 sits at the chat's highest number, as after a flatten. */
+    const dated = (hash, start, day) => stored(hash, start, { source_window_end: start + 9, created_at: hash, DateTime: `1500-07-0${day}T10:00:00.000Z` });
+    const events = [dated(1, 900, 1), dated(2, 400, 2), dated(3, 10, 3)];
+    const offered = () => Object.fromEntries(callLlmForJsonMock.mock.calls.map(([call]) => {
+        const [earlier, asked] = call.userMessage.split('NEW:');
+        return [/event (\d)/.exec(asked)[1], [...earlier.matchAll(/event (\d)/g)].map(match => match[1])];
+    }));
+    beforeEach(() => { callLlmForJsonMock.mockResolvedValue({ links: [{ id: 'E1', type: 'continues', thread: 't' }] }); });
+
+    it('a pass offers each event only what came before it in the story, oldest first, and names its own message when it fails', async () => {
+        fetchPortableChunksMock.mockResolvedValue(events.map(({ _hash, text, ...metadata }) => ({ hash: _hash, text, vector: [1, 0], metadata: { eventbase: true, ...metadata } })));
+        await runStoryLinkPass({ collectionId: COLLECTION, settings: byDate, shouldRelinkDecided: true, parallelCalls: 1 });
+        expect(offered()).toEqual({ 2: ['1'], 3: ['1', '2'] });
+        callLlmForJsonMock.mockImplementation(async ({ userMessage }) => {
+            if (userMessage.split('NEW:')[1].includes('event 2')) throw new Error('no answer');
+            return { links: [] };
+        });
+        await runStoryLinkPass({ collectionId: COLLECTION, settings: byDate, shouldRelinkDecided: true, parallelCalls: 1 });
+        expect(progressMock.addError.mock.calls.map(([text]) => text)).toEqual(['Message 400: no answer']);
+    });
+
+    it('a new event is offered what came before it in the story', async () => {
+        const decided = events.slice(0, 2).map(event => ({ ...event, story_links: [] }));
+        listStoryEventsMock.mockResolvedValue([...decided, events[2]]);
+        queryCollectionMock.mockResolvedValue({ hashes: [3, 2, 1], metadata: [{}, {}, {}] });
+        await linkNewStoryEvents({ collectionId: COLLECTION, newEventIds: ['id3'], settings: byDate });
+        expect(offered()).toEqual({ 3: ['1', '2'] });
+    });
+
+    it('a pass by message number is warned of in a chat whose numbers are mixed up, and one by story date is not', async () => {
+        const day = i => new Date(Date.UTC(1500, 0, 1 + i * 3)).toISOString();
+        listStoryEventsMock.mockResolvedValue(Array.from({ length: 60 }, (_, i) => stored(i, i < 30 ? i * 20 : (i - 30) * 20 + 10, { DateTime: day(i) })));
+        expect((await describeStoryLinkPass(settings)).orderWarning).toContain('Set Event order to Story date');
+        expect((await describeStoryLinkPass(byDate)).orderWarning).toBe('');
+        listStoryEventsMock.mockResolvedValue(Array.from({ length: 60 }, (_, i) => stored(i, i * 10, { DateTime: day(i) })));
+        expect((await describeStoryLinkPass(settings)).orderWarning).toBe('');
+    });
+
+    it('a pass by story date is told of the links made by message number that point to a later event', async () => {
+        const linkTo = hash => ({ event_id: `id${hash}`, type: 'continues', thread: 't' });
+        listStoryEventsMock.mockResolvedValue([{ ...events[0], story_links: [linkTo(2), linkTo(3)] }, events[1], { ...events[2], story_links: [linkTo(1)] }]);
+        expect((await describeStoryLinkPass(byDate)).orderWarning).toContain('2 links point to a later event');
     });
 });
 

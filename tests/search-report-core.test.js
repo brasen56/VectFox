@@ -108,6 +108,14 @@ describe('describeSearchReport', () => {
             .toBe('Events sent: 2 from the normal search, 1 from Agent Mode\'s planner.');
     });
 
+    it('says what ordered the events with Event order on Story date, and nothing about it otherwise', () => {
+        const pathText = storyOrder => describeSearchReport(searchReportOf({ storyOrder })).pathText;
+        expect(pathText('story-time')).toContain('Ordered by story date.');
+        expect(pathText('not-read')).toContain('could not be read in time');
+        expect(pathText('no-dates')).toContain('No event has a date');
+        expect(pathText(undefined)).not.toContain('rdered');
+    });
+
     it('gives a line for each of the planner\'s searches', () => {
         const searches = [
             { queryText: 'the letter', hitCount: 28, addedCount: 2, isClosestSent: true },

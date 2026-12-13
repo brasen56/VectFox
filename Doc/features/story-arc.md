@@ -65,6 +65,8 @@ My chat has 1,822 events, and that cost about $0.70 on GPT-6 Luna and took 16 to
 
 Use a link model that thinks. A cheap one links too loosely to help.
 
+Was your chat flattened, rebuilt or read again? Then its message numbers may not be in story order anymore, and links would join the wrong events. Set [Event order](eventbase.md#when-a-chats-numbers-are-mixed-up) to **Story date** before you pay for links. The popup warns you when that's the case, and also when the links you already have were made in the wrong order.
+
 ## How big the block is
 
 **Block size** sets how much of the story a block reads and keeps, from 0.4 to 1.0, 0.5 by default. Both grow with the square root of your story's events, so a bigger story reads more, but not twice as much for twice the events.

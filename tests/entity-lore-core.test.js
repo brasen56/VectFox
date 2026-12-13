@@ -53,7 +53,7 @@ import {
     CATCH_UP_EVERY_EVENTS, ENTITY_LORE_FIX_AT, ENTITY_LORE_NEED, ENTITY_STATE, ENTRIES_PER_AUTOMATIC_RUN, ENTRY_UPDATE, EVENT_SLICE_TOKENS, EXCLUSION,
     NAMES_CHANGED_BY, RECORD_STATE, REWRITE_ANYWAY_TEXT, WRITE_AT_EVENTS, catchUpEveryEventsOf, dueCounts, entityLoreBlocker, entityLoreStates, entriesForName,
     entriesForRun, entryContentHash, entryKeysOf, eventsAfterLastRead, exclusionOf, heldLinks, isEntityLoreOn,
-    isCharacterLocked, isWrittenAfreshAfter, nameCheckTitles, readEntityLoreRecord, recordOfName, runNowQuestion, runOutcomeText,
+    isCharacterLocked, isWrittenAfreshAfter, nameCheckTitles, newestPlacesOf, readEntityLoreRecord, recordOfName, runNowQuestion, runOutcomeText,
     sliceEventLines, splitQuestion, withBookName,
     withBookStartedOver, withCharacterLocked, withMergedEntry, withMissingEntriesDeleted, withNameAllowedAgain, withNameCheckAnswer,
     withNameDisallowedAgain, withNameInLorebook, withNameMatchedToEntry, withOneEventTime, withSplitName, withWrittenEntry,
@@ -459,11 +459,32 @@ describe('a run', () => {
 
     it('catches up on the events after the newest one the last write read, by their place in the story, or on every one when the record holds none', () => {
         const events = [{ at: 10004 }, { at: 20000 }, { at: 20001 }, { at: 30000 }];
-        const placeOf = event => event.at;
-        expect(eventsAfterLastRead(events, 20000, placeOf)).toEqual([{ at: 20001 }, { at: 30000 }]);
-        expect(eventsAfterLastRead(events, 30000, placeOf)).toEqual([]);
-        expect(eventsAfterLastRead(events, 0, placeOf)).toEqual(events);
-        expect(eventsAfterLastRead(events, undefined, placeOf)).toEqual(events);
+        const placesOf = event => ({ sortKey: event.at, storyTime: null });
+        const after = lastReadEventSortKey => eventsAfterLastRead(events, { lastReadEventSortKey }, placesOf);
+        expect(after(20000)).toEqual([{ at: 20001 }, { at: 30000 }]);
+        expect(after(30000)).toEqual([]);
+        expect(after(0)).toEqual(events);
+        expect(after(undefined)).toEqual(events);
+    });
+
+    it('catches up by story date where the record has one, an event of the same minute by when it was read, and by message number where it has none or the order is back on it', () => {
+        const placesOf = ({ key, time, readAt }) => ({ sortKey: key, storyTime: time === undefined ? null : { time, readAt } });
+        const events = [{ key: 900, time: 10, readAt: 1 }, { key: 20, time: 50, readAt: 1 }, { key: 30, time: 50, readAt: 4 }, { key: 10, time: 60, readAt: 5 }];
+        const record = { lastReadEventSortKey: 900, lastReadStoryTime: { time: 50, readAt: 1 } };
+        expect(eventsAfterLastRead(events, record, placesOf)).toEqual(events.slice(2));
+        // Written by message number, then the order changed: nothing read is read again.
+        expect(eventsAfterLastRead(events, { lastReadEventSortKey: 20 }, placesOf)).toEqual([events[0], events[2]]);
+        const byNumber = events.map(({ key }) => ({ key }));
+        expect(eventsAfterLastRead(byNumber, record, placesOf)).toEqual([]);
+    });
+
+    it('starts the next catch-up after the furthest event read, in both orders, and no earlier than the last one did', () => {
+        const placesOf = ({ key, time, readAt }) => ({ sortKey: key, storyTime: time === undefined ? null : { time, readAt } });
+        const read = [{ key: 900, time: 10, readAt: 9 }, { key: 30, time: 50, readAt: 4 }, { key: 20, time: 50, readAt: 1 }];
+        expect(newestPlacesOf(read, {}, placesOf)).toEqual({ lastReadEventSortKey: 900, lastReadStoryTime: { time: 50, readAt: 4 } });
+        expect(newestPlacesOf(read, { lastReadEventSortKey: 950, lastReadStoryTime: { time: 70, readAt: 2 } }, placesOf))
+            .toEqual({ lastReadEventSortKey: 950, lastReadStoryTime: { time: 70, readAt: 2 } });
+        expect(newestPlacesOf([{ key: 5 }, { key: 8 }], {}, placesOf)).toEqual({ lastReadEventSortKey: 8 });
     });
 
     it("names what a run did: the entries written, caught up and rewritten, and the failures", () => {

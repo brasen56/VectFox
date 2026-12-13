@@ -69,7 +69,7 @@ import { progressTracker } from '../../shared/progress-tracker.js';
 import { getCollectionMeta, setCollectionMeta } from '../collections/index.js';
 import {
     buildEntityNameWriter, chineseScriptNameOf, collectionInUse, eventsNamingEntity, formatStoryLine, holdsName, inTimelineOrder,
-    isStoryArcActive, listEntities, readChatStoryEvents, readEntityMerges, readStoryLanguage, shownEntityRows, timelineValueOf, withKeptEntityNames,
+    isStoryArcActive, listEntities, readChatStoryEvents, readEntityMerges, readStoryLanguage, placesOfEvent, shownEntityRows, withKeptEntityNames,
 } from '../eventbase/index.js';
 import { parseJsonArrayFromLlm } from '../llm-provider/index.js';
 import {
@@ -82,7 +82,7 @@ import {
     ENTITY_LORE_SETTING, ENTITY_STATE, ENTRIES_PER_AUTOMATIC_RUN, ENTRY_UPDATE, RECORD_STATE, catchUpEveryEventsOf, dueCounts,
     entityLoreBlocker as blockerOf, entityLoreStates, entriesForName, entriesForRun, entryContentHash, entryKeysOf, eventsAfterLastRead,
     heldLinks, isEntityLoreOn, isSameName, isWrittenAfreshAfter, nameCheckTitles,
-    namesMatchedTo, npcBookName, readEntityLoreRecord, recordOfName, runNowQuestion, runOutcomeText, sliceEventLines,
+    namesMatchedTo, newestPlacesOf, npcBookName, readEntityLoreRecord, recordOfName, runNowQuestion, runOutcomeText, sliceEventLines,
     splitQuestion, withBookName, withBookStartedOver, withCharacterLocked, withMergedEntry, withMissingEntriesDeleted, withNameAllowedAgain,
     withNameCheckAnswer, withNameDisallowedAgain, withNameInLorebook, withNameMatchedToEntry, withOneEventTime, withSplitName, withWrittenEntry,
     writeAtEventsOf, writtenEntryUids,
@@ -914,7 +914,7 @@ async function writeOneEntry(job, pick) {
         // A catch-up and a rewrite keep what the entry holds (§5.2), which after a split, or Allow again on a name
         // matched to it, holds that name's events (D17).
         const content = await entryText(job, pick, { otherNames, events, standingEntry: isWrittenAfreshAfter(pick.namesChangedBy) ? null : standingEntry });
-        written = { content, lastReadEventSortKey: timelineValueOf(events.at(-1)) };
+        written = { content, ...newestPlacesOf(events, pick.state === ENTITY_STATE.catchUpDue ? pick : {}, placesOfEvent) };
     } catch (error) {
         failCall(job, pick.name, error);
         return;
@@ -965,7 +965,7 @@ function eventsNaming(chat, names) {
  */
 function eventsToRead(chat, record, pick) {
     const events = eventsNaming(chat, [pick.name, ...namesMatchedTo(record, pick.name)]);
-    return pick.state === ENTITY_STATE.catchUpDue ? eventsAfterLastRead(events, pick.lastReadEventSortKey, timelineValueOf) : events;
+    return pick.state === ENTITY_STATE.catchUpDue ? eventsAfterLastRead(events, pick, placesOfEvent) : events;
 }
 
 /** Events as an entry's call reads them, one line each, as StoryArc reads them, with one time each (§4.4). */
@@ -1019,12 +1019,12 @@ async function bookEntryOf(job, uid) {
  * (selectWrittenEntry); the record. While another chat is open a book that must be made or added waits, and the entry
  * stays due.
  */
-async function saveNewEntry(job, pick, otherNames, { content, lastReadEventSortKey }) {
+async function saveNewEntry(job, pick, otherNames, { content, ...lastRead }) {
     const bookName = await chatBook(job);
     if (!bookName) return;
     const uid = await createLorebookEntry(bookName, { comment: pick.name, keys: entryKeysOf({ name: pick.name, otherNames }), content });
     selectWrittenEntry(job, uid);
-    job.record = withWrittenEntry(job.record, pick.name, { uid, writtenAtEvents: pick.eventCount, lastReadEventSortKey, content });
+    job.record = withWrittenEntry(job.record, pick.name, { uid, writtenAtEvents: pick.eventCount, ...lastRead, content });
     saveRecord(job);
     job.outcome.written += 1;
 }
@@ -1074,7 +1074,7 @@ async function chatBook(job) {
  * they edited is left as it is, unless they asked to catch it up or rewrite it anyway (`isEditAccepted`); one LoreBase
  * cannot save while it writes stays due.
  */
-async function saveUpdatedEntry(job, pick, otherNames, { content, lastReadEventSortKey }) {
+async function saveUpdatedEntry(job, pick, otherNames, { content, ...lastRead }) {
     const entry = await bookEntryOf(job, pick.uid);
     const written = recordOfName(job.record, pick.name);
     if (!entry || (!pick.isEditAccepted && entryContentHash(entry.content) !== written?.contentHash)) return;
@@ -1088,7 +1088,7 @@ async function saveUpdatedEntry(job, pick, otherNames, { content, lastReadEventS
     const keys = entryKeysOf({ name: pick.name, otherNames }, entry.key ?? []);
     const { failure } = await saveEntryWithVectors(job.record.bookName, pick.uid, { comment: entry.comment, content, keys }, job.settings);
     if (failure) log.warn(`${LOG} ${pick.name}: its vectors could not be written; LoreBase writes them with the book's next keys and vectors:`, failure.detail);
-    job.record = withWrittenEntry(job.record, pick.name, { uid: pick.uid, writtenAtEvents: pick.eventCount, lastReadEventSortKey, content });
+    job.record = withWrittenEntry(job.record, pick.name, { uid: pick.uid, writtenAtEvents: pick.eventCount, ...lastRead, content });
     saveRecord(job);
     job.updatedUids.push(String(pick.uid));
     if (isCatchUp) job.outcome.caughtUp += 1;

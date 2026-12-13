@@ -31,6 +31,7 @@ import { vectorDatabaseOf } from './eventbase-search.js';
 import { loadEventWindows, messageReadCheckAsItStands, messageReadCheckOf } from './eventbase-store.js';
 import { ON_STEP_FAILURE, RunEndedError, STEP_KINDS } from '../../shared/timed-run.js';
 import { isMessageKnown, sourceMessageHashes } from './eventbase-message-hash.js';
+import { inChosenNumbers } from './story-time-core.js';
 import { SUMMARIZER_PROMPT_TAG } from '../../shared/constants.js';
 import { isVectFoxEnabled } from '../../shared/feature-gate.js';
 import { log } from '../../sillytavern/log.js';
@@ -425,8 +426,10 @@ export async function buildSummarizerInjection(settings, inUse = null, run = nul
         return { text: '', count: 0, reason: 'listchunks-error', error: err?.message, collectionId: active.collectionId, requested: n };
     }
 
-    const events = items
-        .filter(it => it?.metadata?.eventbase === true)
+    const storedEvents = items.filter(it => it?.metadata?.eventbase === true);
+    const numberedEvents = inChosenNumbers(storedEvents.map(it => ({ ...it.metadata, _hash: Number(it.hash) })), settings);
+    const events = storedEvents
+        .map((it, i) => ({ ...it, metadata: numberedEvents[i] }))
         .sort((a, b) => (b.metadata.source_window_end ?? 0) - (a.metadata.source_window_end ?? 0))
         .slice(0, n);
 

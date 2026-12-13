@@ -126,7 +126,7 @@ vi.mock('../src/features/eventbase/index.js', async () => {
         readChatStoryEvents: vi.fn(async () => ({ collectionId: 'harbor-collection', registryKey: 'qdrant:harbor-collection', name: 'Harbor', events: host.events })),
         readEntityMerges: () => host.merges,
         inTimelineOrder: events => [...events].sort((a, b) => a.timeline_sort_key - b.timeline_sort_key),
-        timelineValueOf: event => event.timeline_sort_key,
+        placesOfEvent: event => ({ sortKey: event.timeline_sort_key, storyTime: null }),
         formatStoryLine: event => `- #${event.timeline_sort_key}: ${event.text} (when: ${[event.DateTime, event.scene_time].filter(Boolean).join(', ') || `Day ${event.timeline_sort_key}`})`,
     };
 });

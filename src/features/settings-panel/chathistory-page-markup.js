@@ -60,6 +60,10 @@ function retrievalCard() {
         selectOption({ value: 'densetext', text: 'DenseText' }),
         selectOption({ value: 'summaryonly', text: 'Summary only' }),
     ];
+    const orders = [
+        selectOption({ value: 'message', text: 'Message number' }),
+        selectOption({ value: 'story_time', text: 'Story date' }),
+    ];
     return `<section class="vfx-card">
         ${cardHeader({ icon: 'fa-filter', title: 'EventBase retrieval', description: 'Which stored events reach the prompt, and how they are written there.' })}
         <div class="vfx-card-body vfx-grid">
@@ -83,6 +87,12 @@ function retrievalCard() {
                 fieldLabel({ text: 'Injection format', forId: 'VectFox_eventbase_injection_format' }),
                 select({ id: 'VectFox_eventbase_injection_format', options: formats }),
                 hint({ text: 'DenseText writes compact lines, JSONArray every field, Summary only the least.' }),
+            ])}
+            ${field([
+                fieldLabel({ text: 'Event order', forId: 'VectFox_eventbase_timeline_source', hasHelp: true }),
+                select({ id: 'VectFox_eventbase_timeline_source', options: orders }),
+                hint({ text: 'Story date is for a chat that was flattened or read again, so its numbers are mixed up.' }),
+                detail({ text: 'It orders the events sent, their recency, StoryArc and its links, Entity-Lore and Summarizer Injection. It needs events with dates, and each reply then also reads the chat\'s event list. An event without a date goes by the events read beside it. Links keep the order they were made in, so make them again after a change here.' }),
             ])}
         </div>
     </section>`;

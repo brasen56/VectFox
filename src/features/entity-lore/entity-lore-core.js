@@ -280,13 +280,13 @@ export function entryContentHash(content) {
  *
  * @param {object} record
  * @param {string} name
- * @param {{uid: string|number, writtenAtEvents: number, lastReadEventSortKey: number, content: string}} entry -
- *   lastReadEventSortKey as timelineValueOf in EventBase's story-arc-links-core.js gives it
+ * @param {{uid: string|number, writtenAtEvents: number, lastReadEventSortKey: number, lastReadStoryTime?: {time: number, readAt: number}, content: string}} entry -
+ *   lastReadEventSortKey and lastReadStoryTime from newestPlacesOf
  * @returns {object} a new record
  */
-export function withWrittenEntry(record, name, { uid, writtenAtEvents, lastReadEventSortKey, content }) {
+export function withWrittenEntry(record, name, { uid, writtenAtEvents, lastReadEventSortKey, lastReadStoryTime, content }) {
     return withEntry(record, name, {
-        state: RECORD_STATE.written, uid: String(uid), writtenAtEvents, lastReadEventSortKey, contentHash: entryContentHash(content),
+        state: RECORD_STATE.written, uid: String(uid), writtenAtEvents, lastReadEventSortKey, ...(lastReadStoryTime ? { lastReadStoryTime } : {}), contentHash: entryContentHash(content),
         ...(isNamedByUserEntry(recordOfName(record, name)) ? { isNamedByUser: true } : {}),
     });
 }
@@ -670,7 +670,7 @@ function loreEntryNamer(loreEntries) {
  * @param {object} [options.chat] - What exclusionOf reads
  * @param {Array<{uid: string|number, content: string}>} [options.bookEntries] - The entries Entity-Lore's book holds now
  * @returns {object[]} each row with its `state`, and as it applies `writeAt`, `uid`, `writtenAtEvents`,
- *   `lastReadEventSortKey`, `namesChangedBy`, `sameAs`, `exclusion`, `lorebookEntry`, `keptApartFrom` or `isNamedByUser`
+ *   `lastReadEventSortKey`, `lastReadStoryTime`, `namesChangedBy`, `sameAs`, `exclusion`, `lorebookEntry`, `keptApartFrom` or `isNamedByUser`
  */
 export function entityLoreStates(rows, { record, writeAt, catchUpEvery, chat = {}, bookEntries = [] }) {
     const hashByUid = new Map(bookEntries.map(entry => [String(entry.uid), entryContentHash(entry.content)]));
@@ -691,7 +691,7 @@ export function entityLoreStates(rows, { record, writeAt, catchUpEvery, chat = {
         if (linked) return { ...row, state: ENTITY_STATE.inLorebook, lorebookEntry: linked };
         const isLocked = isCharacterLocked(record, row);
         if (entry?.state === RECORD_STATE.written) {
-            const written = { uid: entry.uid, writtenAtEvents: entry.writtenAtEvents, lastReadEventSortKey: entry.lastReadEventSortKey };
+            const written = { uid: entry.uid, writtenAtEvents: entry.writtenAtEvents, lastReadEventSortKey: entry.lastReadEventSortKey, lastReadStoryTime: entry.lastReadStoryTime };
             if (!hashByUid.has(String(entry.uid))) return { ...row, ...written, state: ENTITY_STATE.deletedByUser };
             if (isLocked) return { ...row, ...written, state: ENTITY_STATE.locked };
             if (hashByUid.get(String(entry.uid)) !== entry.contentHash) return { ...row, ...written, state: ENTITY_STATE.editedByUser };
@@ -763,14 +763,46 @@ export function dueCounts(states) {
  * The events a catch-up reads (§5.2), from a character's events in story order: those after the newest event its
  * entry's last write read, by their place in the story; every one for an entry whose record holds no such place.
  *
+ * With events ordered by story date, that place is the date of the newest event read and when that event itself was
+ * read, as events of one minute can be read apart. An entry last written by message number goes by that number once
+ * more, so changing the order has no entry read its events again.
+ *
  * @param {object[]} orderedEvents - Oldest first
- * @param {number|undefined} lastReadEventSortKey - From the record (withWrittenEntry)
- * @param {(event: object) => number} sortKeyOf - timelineValueOf in EventBase's story-arc-links-core.js
+ * @param {{lastReadEventSortKey?: number, lastReadStoryTime?: {time: number, readAt: number}}} lastRead - From the
+ *   record (withWrittenEntry)
+ * @param {(event: object) => {sortKey: number, storyTime: {time: number, readAt: number}|null}} placesOf - placesOfEvent
+ *   in EventBase's story-time-core.js
  * @returns {object[]}
  */
-export function eventsAfterLastRead(orderedEvents, lastReadEventSortKey, sortKeyOf) {
+export function eventsAfterLastRead(orderedEvents, { lastReadEventSortKey, lastReadStoryTime }, placesOf) {
+    const isByStoryTime = lastReadStoryTime && orderedEvents.every(event => placesOf(event).storyTime);
+    if (isByStoryTime) {
+        return orderedEvents.filter((event) => {
+            const { time, readAt } = placesOf(event).storyTime;
+            return time > lastReadStoryTime.time || (time === lastReadStoryTime.time && readAt > lastReadStoryTime.readAt);
+        });
+    }
     if (typeof lastReadEventSortKey !== 'number') return orderedEvents;
-    return orderedEvents.filter(event => sortKeyOf(event) > lastReadEventSortKey);
+    return orderedEvents.filter(event => placesOf(event).sortKey > lastReadEventSortKey);
+}
+
+/**
+ * Where an entry's next catch-up starts: the furthest place the events it was written from reach, by message number,
+ * and by story date when they are ordered by it, and no earlier than where its last write got to.
+ *
+ * @param {object[]} readEvents - The events the entry was written from, at least one
+ * @param {{lastReadEventSortKey?: number, lastReadStoryTime?: {time: number, readAt: number}}} lastRead - From the
+ *   record; empty for a new entry
+ * @param {(event: object) => {sortKey: number, storyTime: {time: number, readAt: number}|null}} placesOf
+ * @returns {{lastReadEventSortKey: number, lastReadStoryTime?: {time: number, readAt: number}}}
+ */
+export function newestPlacesOf(readEvents, lastRead, placesOf) {
+    const places = readEvents.map(placesOf);
+    const lastReadEventSortKey = Math.max(lastRead.lastReadEventSortKey ?? -Infinity, ...places.map(place => place.sortKey));
+    if (!places.every(place => place.storyTime)) return { lastReadEventSortKey };
+    const [lastReadStoryTime] = [...places.map(place => place.storyTime), ...(lastRead.lastReadStoryTime ? [lastRead.lastReadStoryTime] : [])]
+        .sort((a, b) => (b.time - a.time) || (b.readAt - a.readAt));
+    return { lastReadEventSortKey, lastReadStoryTime };
 }
 
 /**

@@ -23,7 +23,7 @@ import {
 import { resetBackendHealth } from '../vector-backend/index.js';
 import { isVectFoxEnabled } from '../../shared/feature-gate.js';
 import {
-    describeStoryLinkPass, hideStoryArcPage, linkEstimateText, linkParallelCallsOf, linkPassChoices, openContentVectorizer, readStoryLinkCoverage, resolveAgenticSeats, runStoryLinkPass,
+    TIMELINE_SOURCE, describeStoryLinkPass, hideStoryArcPage, isOrderedByStoryTime, linkEstimateText, linkParallelCallsOf, linkPassChoices, openContentVectorizer, readStoryLinkCoverage, resolveAgenticSeats, runStoryLinkPass,
     showNoCollectionInUse, showStoryArcPage, storyArcPageMarkup, storyLinkPill, storyLinkStatusMarkup, wireStoryArcPage,
 } from '../eventbase/index.js';
 import { getHealthPillHtml, refreshHealthPill } from '../diagnostics/index.js';
@@ -191,13 +191,14 @@ async function _runStoryLinkButton(settings) {
         toastr.warning(pass.problem, 'VectFox StoryArc');
         return;
     }
-    const { collectionId, collectionName, coverage, allEstimate, undecidedEstimate, model } = pass;
+    const { collectionId, collectionName, coverage, allEstimate, undecidedEstimate, model, orderWarning } = pass;
     const hasUndecided = undecidedEstimate.eventCount > 0;
     const hasDecided = coverage.decidedCount > 0;
     const { choicePopup } = await import('../../sillytavern/popup.js');
     const choice = await choicePopup([
         { icon: 'fa-diagram-project', text: 'Regenerate StoryArc links?' },
         { text: 'Collection:', name: collectionName },
+        ...(orderWarning ? [{ icon: 'fa-triangle-exclamation', text: orderWarning }] : []),
         { parts: [{ text: "Each event's text goes to " }, { name: model }, { text: ' once, along with up to 13 earlier events.' }] },
         ...(hasUndecided ? [{ text: 'Events with no decision yet:', name: linkEstimateText(undecidedEstimate) }] : []),
         ...(hasDecided ? [{ text: 'All events, replacing their links:', name: linkEstimateText(allEstimate) }] : []),
@@ -1703,6 +1704,14 @@ function bindSettingsEvents(settings, callbacks) {
         .val(settings.eventbase_injection_format || 'densetext')
         .on('change', function() {
             settings.eventbase_injection_format = String($(this).val() || 'densetext').toLowerCase();
+            Object.assign(extension_settings.vectfox, settings);
+            saveSettingsDebounced();
+        });
+
+    $('#VectFox_eventbase_timeline_source')
+        .val(isOrderedByStoryTime(settings) ? TIMELINE_SOURCE.STORY_TIME : TIMELINE_SOURCE.MESSAGE)
+        .on('change', function() {
+            settings.eventbase_timeline_source = $(this).val() === TIMELINE_SOURCE.STORY_TIME ? TIMELINE_SOURCE.STORY_TIME : TIMELINE_SOURCE.MESSAGE;
             Object.assign(extension_settings.vectfox, settings);
             saveSettingsDebounced();
         });

@@ -11,6 +11,7 @@
  */
 
 import { parseEmbedText } from './eventbase-schema.js';
+import { STORY_ORDER_OUTCOME } from './story-time-core.js';
 
 /** What became of an event a search found. */
 export const EVENT_OUTCOME = Object.freeze({
@@ -125,8 +126,9 @@ export function withPlannerFates({ fates, addedEvents, passedOver, hitLists, rep
  * What a turn's search reports, from its debug fields.
  *
  * @param {object} [debug] - From retrieveEventsForTurn
- * @returns {{path: string, plannerState: string, plannerSearches: object[], eventFates: EventFate[]}} path is one of
- *   SEARCH_PATH, plannerState one of PLANNER_STATE, plannerSearches from plannerSearchReports
+ * @returns {{path: string, plannerState: string, plannerSearches: object[], eventFates: EventFate[], storyOrder: string}}
+ *   path is one of SEARCH_PATH, plannerState one of PLANNER_STATE, plannerSearches from plannerSearchReports, storyOrder
+ *   one of STORY_ORDER_OUTCOME, or '' by message number
  */
 export function searchReportOf(debug) {
     return {
@@ -134,6 +136,7 @@ export function searchReportOf(debug) {
         plannerState: debug?.planner?.state ?? PLANNER_STATE.OFF,
         plannerSearches: debug?.planner?.searches ?? [],
         eventFates: debug?.eventFates ?? [],
+        storyOrder: debug?.storyOrder ?? '',
     };
 }
 
@@ -189,6 +192,13 @@ function summaryOf(event) {
 /** An event's story time as the report prints it: to the minute, '' when it has none. */
 const storyTimeOf = event => String(event.DateTime ?? '').replace('T', ' ').replace(/:\d{2}(\.\d+)?Z?$/, '');
 
+/** What ordered a turn's events, when the Event order setting is on Story date. */
+const ORDER_NOTE = Object.freeze({
+    [STORY_ORDER_OUTCOME.STORY_TIME]: ' Ordered by story date.',
+    [STORY_ORDER_OUTCOME.NO_DATES]: ' No event has a date, so they are ordered by message number.',
+    [STORY_ORDER_OUTCOME.NOT_READ]: ' The event list could not be read in time, so they are ordered by message number.',
+});
+
 function pathTextOf({ path, plannerState, eventFates }) {
     if (path === SEARCH_PATH.STORY_ARC_BLOCK) return 'StoryArc answered with its own events, in place of the normal search\'s.';
     if (path === SEARCH_PATH.NORMAL) return `The normal search answered. ${PLANNER_NOTE[plannerState]}`;
@@ -206,7 +216,7 @@ function pathTextOf({ path, plannerState, eventFates }) {
 export function describeSearchReport(searchReport) {
     if (!searchReport) return { pathText: '', plannerLines: [], cutLines: [] };
     return {
-        pathText: pathTextOf(searchReport),
+        pathText: `${pathTextOf(searchReport)}${ORDER_NOTE[searchReport.storyOrder] ?? ''}`,
         plannerLines: searchReport.plannerSearches.map(({ queryText, hitCount, addedCount, isClosestSent }) =>
             `${queryText} · ${hitCount} found, ${addedCount} added, ${hitCount === 0 ? 'no closest event' : `closest event ${isClosestSent ? 'sent' : 'not sent'}`}`),
         cutLines: searchReport.eventFates

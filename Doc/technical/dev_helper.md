@@ -18,6 +18,7 @@ These are my notes on the parts of VectFox's code that don't have a page of thei
 - [Embedding calls that don't get stuck](#embedding-calls-that-dont-get-stuck)
 - [Tokenizing any language](#tokenizing-any-language)
 - [Agent Mode](#agent-mode)
+- [Event order](#event-order)
 - [The Similharity plugin](#the-similharity-plugin)
 - [The e2e tests in 3 setups](#the-e2e-tests-in-3-setups)
 - [Reading the values in the console](#reading-the-values-in-the-console)
@@ -96,7 +97,7 @@ A few settings look like they matter for EventBase and barely do, or the other w
 | Setting | Where | For EventBase? | What it does |
 | --- | --- | --- | --- |
 | **Insert batch size** (`insert_batch_size`, 50) | Core, Embedding | Yes, barely | The most texts per insert request for an API embedding source ([How Similharity embeds 1 insert](#how-similharity-embeds-1-insert)), for every `insertVectorItems` caller: EventBase's run, LoreBase's vectors, Chunk Visualizer saves and collection imports. Local Transformers, Ollama, llama.cpp and KoboldCpp always send 1 text per request. Lower it when a provider struggles ([Embedding calls that don't get stuck](#embedding-calls-that-dont-get-stuck)). EventBase inserts small batches, 2 to 10 events a window, so it rarely splits one |
-| **Skip visible events** (`deduplication_depth`, 0 is off) | Core | Yes | Read in `eventbase-retrieval.js`. Drops the events whose window falls in the last N messages of the chat, which are in the prompt already |
+| **Skip visible events** (`deduplication_depth`, 0 is off) | Core | Yes | Read in `eventbase-retrieval.js`. Drops the events whose window falls in the last N messages of the chat, which are in the prompt already. With [Event order](#event-order) on Story date, it goes by the time stamps in those messages |
 | **Keyword scoring** card (Method, BM25 k1 and b, Fusion, RRF K) | Core, Keyword scoring | A1 and A2 only | Standard's controls. On Qdrant, hybrid is always A3, and these do nothing. Method (`keyword_scoring_method`) picks A1 or A2 for the Database Browser's search only, as EventBase uses `eventbase_keyword_scoring_method`. See [Which setting reaches which path](hybrid-backend-comparison.md#which-setting-reaches-which-path) |
 | **Query keyword budget** (`hybrid_keyword_level`) | Core, Keyword scoring | Yes, on Standard | Read only by A1's `scoreResults()` and A2's `hybridSearch()`, so it caps the query keywords EventBase's search scores on Standard. A3 doesn't use it, as its sparse encoder takes the whole query |
 
@@ -465,6 +466,36 @@ When the planner runs, `debug` also gains these, for benchmarks and diagnostics:
   agenticAddedSeats: number,    // events added beside the normal search's
 }
 ```
+
+</details>
+
+## Event order
+
+`source_window_start`, `source_window_end` and `timeline_sort_key` say where an event sits in the chat, and everything takes them for story order too. After a flatten, a rebuild or a second read they aren't. `eventbase_timeline_source` picks what orders events: `message`, the default, or `story_time`. [When a chat's numbers are mixed up](../features/eventbase.md#when-a-chats-numbers-are-mixed-up) is the user's side.
+
+**The rule:** with `story_time`, a reader never compares dates itself. It reads copies of the events whose number fields were made from the dates, so a smaller number is always earlier in the story, and a difference is still a distance in messages. All the code below that point stays the same. Nothing stored changes.
+
+<details>
+<summary>How the numbers are made, and who reads them</summary>
+
+`storyNumberingOf(events)` in [story-time-core.js](../../src/features/eventbase/story-time-core.js) takes a collection's whole list:
+
+1. **Read order** is `created_at`, the same for every event of 1 window's read, then the window, then the event's place in it.
+2. **Each event's date** is its `DateTime`. A slipped year is put right: when the 10 dated events read before it and the 10 after agree on when the story was, the date is over a year off both, and its day and month land within 7 days of either. An event with no date takes the one of the event read just before it, or just after when only that one is from its window.
+3. **Story order** is by date, then read order.
+4. **The numbers:** each stretch of events from 1 window takes 1 start number, and the numbers grow by the messages the window holds. If another read of the same scene falls between a window's events, the window is split into stretches that share its messages out.
+
+It gives `place(event)`, the event under its numbers with `_storyTime` and `_storedNumbers`, and `length`, which stands in for the chat's length. It gives null when no event has a date. Numbers are made anew from each list, so never store one: `placesOfEvent` gives what lasts, and `withStoredNumbers` gives the stored numbers back.
+
+| Reader | How it gets them |
+| --- | --- |
+| A reply's search, the planner's hits and a StoryArc recipe | `startStoryOrder` in [story-order.js](../../src/features/eventbase/story-order.js) lists each live collection once, as a step of the run, beside the search. Its limit is the smaller of Search timeout and 2/3 of Retrieval timeout. A list that fails leaves that collection on message numbers |
+| Qdrant's own ranking | It only knows stored numbers, so it's asked for a recency weight of 0 and no visible-message filter. `retrieveEvents` adds both |
+| Skip visible events | `sceneSpanOf` reads the time stamps in the last N messages, and events inside that span are dropped. It needs a date with a time. With none, it's the last N of the story's numbers |
+| The link pass, new events' links, the StoryArc page, Entity-Lore, Summarizer Injection | `inChosenNumbers(events, settings)` on their own list |
+| Entity-Lore's catch-up | The record keeps `lastReadStoryTime` (date and `created_at`) beside `lastReadEventSortKey`, so switching the setting reads no event again |
+
+Compact collection, links files, read again, branches and the public API stay on stored numbers, and so do messages that name an event by its message. Archives keep theirs, as their events are shown as a group of their own.
 
 </details>
 

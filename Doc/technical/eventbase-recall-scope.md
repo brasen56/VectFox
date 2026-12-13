@@ -1,6 +1,6 @@
 # EventBase recall: scope for this branch
 
-Status, 2026-12-13: Phases 0 and 1 are built and measured (see "Results after Phase 1"). Phases 2 to 5 are proposals. It covers `port/upstream-4.1.13` ("the port") and takes what is worth taking from the fork's `merged` branch ("merged").
+Status, 2026-12-13: Phases 0 to 2 are built and measured (see "Results after Phase 1", and Phase 2's own table). Phases 3 to 5 are proposals. It covers `port/upstream-4.1.13` ("the port") and takes what is worth taking from the fork's `merged` branch ("merged").
 
 ## The short version
 
@@ -18,7 +18,7 @@ The plan, in order:
 |---|---|---|---|
 | 0 (built) | Settings check, diagnostics, saved benchmark | S | Needed by the rest |
 | 1 (built) | Run the planner on ordinary turns, stop sending copies, and allow more planner seats | S | The best supported |
-| 2 | Order events by story time, and leave out the current scene | M | Strong for this chat |
+| 2 (built) | Order events by story time, and leave out the current scene | M | Strong for this chat |
 | 3 | One candidate pool and a final reranker | L | Promising, needs a live check first |
 | 4 | Character names: aliases and scoped planner queries | M | Plausible, not measured alone |
 | 5 | Label resolved events and closed threads | S | Small but clear |
@@ -141,7 +141,7 @@ An event both builds sent counts at the higher of its two grades. Four shared ev
 
 ## Phase 0: check settings, see the cuts, save the benchmark (built)
 
-**Don't press Regenerate links on this collection yet.** It would cost about $2 (5,127 events at the [StoryArc page's](../features/story-arc.md) $0.70 per 1,822). Links are built in message-number order, which is wrong here: 16% of the existing links already point to an event more than a day later in the story. Do Phase 2 first.
+**Don't press Regenerate links on this collection before Event order is on Story date** (Phase 2). It would cost about $2 (5,127 events at the [StoryArc page's](../features/story-arc.md) $0.70 per 1,822). By message number, links are built in the wrong order here: 16% of the existing links already point to an event more than a day later in the story.
 
 **Built:**
 
@@ -173,24 +173,43 @@ Test with the newest messages of a chat. Older ones fill up with their own scene
 
 **Goals:** no block holds a marked copy whose original exists (met), a planner failure still returns exactly the plain search's events (met), and set B gives at least 20 strong at 9 + 5 and 24 at 9 + 10 (18 and 23, not met).
 
-## Phase 2: story time
+## Phase 2: story time (built)
 
-Message numbers stop being story order when a chat is flattened, re-read or rebuilt. In this collection, numbers from 4,000 to 9,000 hold only the story's early weeks, and numbers under 4,000 hold a mix from its start to its end. The injected block still tells the model its events run oldest to newest.
+Message numbers stop being story order when a chat is flattened, re-read or rebuilt. In this collection, numbers from 4,000 to 9,000 hold only the story's early weeks, and numbers under 4,000 hold a mix from its start to its end. The injected block still told the model its events run oldest to newest.
 
-**Add one setting,** `eventbase_timeline_source`: `message` (default, as now) or `story_time`. With `story_time`:
+**One setting,** `eventbase_timeline_source`, **Event order** on the ChatHistory page: `message` (default, as before) or `story_time`. [Event order](dev_helper.md#event-order) in the dev notes explains how it works.
 
-- **Order shown to the model:** sort by `DateTime` in [eventbase-injection.js](../../src/features/eventbase/eventbase-injection.js), and change the header line to match. An event with no readable date takes the place of its nearest neighbour by message number. Here that is 49 of 6,626 events.
-- **StoryArc and Entity-Lore:** `timelineValueOf` in [story-arc-links-core.js](../../src/features/eventbase/story-arc-links-core.js) is the one function they all sort by, so the change goes there.
-- **Recency:** bring over merged's `core/story-time.js` (249 lines, with tests) and use it in the JS scoring. Merged turns off Qdrant's own re-rank to do this. The port can instead send Qdrant a recency weight of 0 and add story-time recency to the returned scores.
-- **The current scene:** Dedup depth leaves out events whose messages are still in the prompt, but it compares message numbers, so it can't work on this chat. It also doesn't run at all for a collection locked in from another chat, such as a branch's parent. With `story_time`, compare the event's date with the dates of the last N messages instead, which works in both cases.
+**Changed from the plan:** the plan was to change each place that compares message numbers, about a dozen of them. Instead, events are renumbered once as they're read, on copies, from their dates. The order, the links, the scene gaps and recency then work unchanged, and a place that was missed can't quietly use the wrong order.
 
-**Separate small fix, for everyone:** when a chat is shorter than its stored numbers, Qdrant's recency falls off on both sides of the chat's length, so newer events numbered past it score lower. Use the larger of the chat's length and the highest stored number. Check first what lining up message numbers already fixes.
+**What it does:**
 
-**Risk:** Entity-Lore stores the sort key of the last event it read. Switching the source changes the scale, so the stored key must record which source it came from, or each entry would be caught up again.
+- **An event with no readable date,** 49 of 6,626 here, takes the date of the event read just before it, or just after when only that one is from its window.
+- **A slipped year is put right.** 5 events here are dated 2024 in a story set in 2000. Real time skips and flashbacks keep their dates.
+- **Recency:** Qdrant gets a recency weight of 0, and the port adds recency from the story's numbers. Merged's separate recency formula wasn't needed, only its timestamp reading.
+- **The current scene:** Skip visible events compares each event's date with the time stamps in the last N messages. That also works for a collection locked in from another chat.
+- **Entity-Lore** stores the date of the last event it read beside the message key, so switching the setting catches nothing up twice.
+- **A notice in Regenerate links** when the pass would go by mixed-up message numbers, and when links already made point to a later event.
 
-**Tests:** `eventbase-injection-order.test.js`, `story-arc-links-core.test.js`, `eventbase-retrieval.test.js`, the Entity-Lore tests, and merged's `story-time.test.js`.
+**Results,** on the saved benchmark:
 
-**Done when** no pair of dated events in an injected block is out of story order with `story_time`, and nothing changes with `message`. After that, Regenerate links is worth its $2, and StoryArc mode can be judged fairly on this chat.
+| | Message number | Story date |
+|---|---|---|
+| Event pairs out of story order in the block, set A at 14 + 5 | 54% | 0 of 8,208 |
+| The same in StoryArc's thread blocks | 56% | 0 of 37,440 |
+| Strong events, set B: search only, 14 + 5, 14 + 10 | 13, 22, 27 | 13, 23, 27 |
+| Earlier events a link could pick that are later in the story | 327 an event, by over a day | 0 of 547,518 checked |
+
+So the block's order was no better than a coin flip, and now it's right. It doesn't find more events, and wasn't expected to. Whether the right order makes better replies wasn't measured.
+
+**Cost:** each reply also reads the collection's event list, about 1.1 seconds for 6,626 events straight from Qdrant, beside the search. Time through the Similharity plugin wasn't measured. StoryArc mode reads that list already, so it adds nothing there. Making the numbers takes about 0.07 seconds.
+
+**Dropped: the small recency fix for everyone.** When a chat is shorter than its stored numbers, the plan was to measure recency from the highest stored number. On a flattened chat the new events get low numbers, so that would push the newest events down. **Line up numbers** on the AutoSync page fixes that at its source.
+
+**Tests:** the new `story-time-core.test.js`, and cases in `eventbase-retrieval.test.js`, `agent-mode-planner.test.js`, `story-arc-retrieval.test.js`, `story-arc-links.test.js`, `eventbase-injection-order.test.js`, `summarizer-injection.test.js`, `entity-lore-core.test.js`, `search-report-core.test.js` and `chathistory-page.test.js`.
+
+**The links made so far have to go.** The 1,499 events decided in this collection chose from the wrong past. On average, 414 events that came earlier in the story could be picked, 327 from more than a day later could be too, and 3,457 from more than a day earlier couldn't. 18% of the links point to a later event. Set Event order to Story date first. Then delete the links, or pick the choice that replaces all links, and don't link only the rest. All 6,626 events come to about $2.55 on GPT-6 Luna.
+
+**Check the rate limit before linking.** The EventBase model's **Rate limit** also covers StoryArc's calls, and a link pass leaves its last slot free. At 2 calls a minute that is 1 event a minute, 4 to 5 days for this collection. The popup's time estimate doesn't count the rate limit. With no limit and 8 events at once, the estimate is about 1.5 hours on GPT-6 Luna.
 
 ## Phase 3: one pool and a final reranker
 
@@ -251,6 +270,6 @@ The port doesn't write `continuity`, so new events won't have it. Bringing over 
 
 1. **StoryArc mode and Agent Mode together (1a):** decided, and built: beside the router, once the listing shows no usable links.
 2. **Planner seats (1b):** built with 5 as the default. Raise the default later? Recommended: not yet. 10 found 5 more strong events on set B, but also 14 more unhelpful ones.
-3. **Is this for upstream or only the fork?** Phases 0 and 1 and the small recency fix suit upstream. The duplicate marks in 1d and all of Phase 5 only help collections that merged has written.
+3. **Is this for upstream or only the fork?** Phases 0 to 2 suit upstream. The duplicate marks in 1d and all of Phase 5 only help collections that merged has written.
 4. **Who grades Phase 3's check?** Recommended: the person whose chat it is, as they know which events matter.
-5. **Story-time order (Phase 2):** stay opt-in, or switch on by itself when a collection's numbers and dates clearly disagree? Recommended: opt-in, with a notice when they disagree.
+5. **Story-time order (Phase 2):** built as opt-in, with a notice in Regenerate links when a chat's numbers and dates disagree. Switch it on by itself there later? Recommended: not before it has been used on a few chats.

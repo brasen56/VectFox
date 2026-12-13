@@ -31,6 +31,7 @@ import { generationRateLimiter, generationRateLimitSettings } from './generation
 import { insertEvents, isWindowAlreadyExtracted, markWindowExtracted, markWindowUnfinished, getUnfinishedWindowFingerprints, forgetUnfinishedWindowsNotInChat, windowFingerprintsOf, clearExtractionCaches, isLastWindowExtracted, getVectorizationTip, setVectorizationTip, ensureVectorizationTip, shouldUseTipFallback, createWindowReplacement, readEventBaseProgress, writeEventBaseProgress, getAutoSyncMarker, capAutoSyncMarker, autoSyncFirstWindowStart, loadEventWindows, hasReadWindows } from './eventbase-store.js';
 import { retrieveEventsForTurn } from './agentic-retrieval.js';
 import { searchReportOf } from './search-report-core.js';
+import { withStoredNumbers } from './story-time-core.js';
 import { collectionInUse, noCollectionInUseText, resolveEventBaseRunTarget, sharedCollectionsLockedHere, useChatCollection } from './eventbase-chat-collections.js';
 import { formatEventsForInjectionDetailed, formatStoryArcForInjection } from './eventbase-injection.js';
 import { progressTracker } from '../../shared/progress-tracker.js';
@@ -1373,6 +1374,10 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
             // StoryArc reads the collection in use alone, its events and their links (D18).
             storyArcCollectionKey: ownCollection?.registryKey ?? null,
             additionalCandidates,
+            // The messages Skip visible events leaves out, as they stand in the chat, time stamps included.
+            recentMessageTexts: settings.deduplication_depth > 0
+                ? (chat || []).filter(m => !m.is_system).slice(-settings.deduplication_depth).map(m => String(m.mes ?? ''))
+                : [],
             skipLiveQuery: !queryEventbase,
             skipContextDedup: isCrossChat,
             run,
@@ -1454,7 +1459,7 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
 
     // Dry-run: return text without touching the extension prompt slot
     if (dryRun) {
-        return previewOf({ injectionText, eventCount: injectedCount, events, failureMessage, storyArc: debug?.storyArc ?? null, searchReport });
+        return previewOf({ injectionText, eventCount: injectedCount, events: events.map(withStoredNumbers), failureMessage, storyArc: debug?.storyArc ?? null, searchReport });
     }
 
     // Clear any previous EventBase injection

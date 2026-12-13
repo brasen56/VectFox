@@ -27,6 +27,7 @@ import { replaceEventCopies } from './event-copies.js';
 import { searchedEventFates } from './search-report-core.js';
 import { readEntityMerges } from './story-arc-entities.js';
 import { entityNameReader } from './story-arc-entity-core.js';
+import { storyTimeOf } from './story-time-core.js';
 import { checkPluginAvailable } from '../../shared/similharity-plugin.js';
 import { isInvalidModelConfigError } from '../../shared/model-config-notifier.js';
 import { ON_STEP_FAILURE, STEP_KINDS } from '../../shared/timed-run.js';
@@ -431,22 +432,36 @@ export function isDuplicateEvent(candidate, accepted, settings, keptNameOf) {
  * when cross-chat locked, where source_window_end belongs to a different
  * conversation and means nothing against the current chat length.
  *
+ * Ordered by story date, the time stamps of those messages say what they cover, which
+ * holds for another chat's events too. Without any, the last messages of the story's own
+ * numbers are the visible ones.
+ *
  * @param {object[]} events
  * @param {object} params
  * @param {number} params.chatLength
  * @param {object} params.settings
  * @param {boolean} [params.skipContextDedup]
+ * @param {import('./story-order.js').StoryOrder|null} [params.order] - The turn's story order; null by message number
  * @returns {object[]}
  */
-export function removeEventsVisibleInContext(events, { chatLength, settings, skipContextDedup }) {
+export function removeEventsVisibleInContext(events, { chatLength, settings, skipContextDedup, order = null }) {
     const dedupDepth = settings.deduplication_depth ?? 0;
-    if (skipContextDedup || dedupDepth <= 0) return events;
-    const visibleThreshold = chatLength - dedupDepth;
+    if (dedupDepth <= 0) return events;
+    const span = order?.sceneSpan;
+    if (span) {
+        return events.filter((event) => {
+            const time = storyTimeOf(event);
+            return time === null || time < span.from || time > span.to;
+        });
+    }
+    if (skipContextDedup) return events;
     return events.filter(e => {
         // _rerankApplied events were already filtered server-side by the outer
         // range filter in the formula query (when applyContextDedupFilter was
-        // true). Don't re-filter them or we'd double-apply.
-        if (e._rerankApplied) return true;
+        // true). Don't re-filter them or we'd double-apply. That filter reads
+        // message numbers, so it is off under a story order.
+        if (e._rerankApplied && !order) return true;
+        const visibleThreshold = (order?.lengthOf(e) ?? chatLength) - dedupDepth;
         const windowEnd = e.source_window_end ?? -1;
         const inRecentContext = windowEnd >= visibleThreshold;
         if (inRecentContext) {
@@ -548,6 +563,8 @@ function _logRerankComparison(colId, queryText, native, js, nativeMs, jsMs, sett
  * @param {boolean}  [params.skipContextDedup] - When true, skip the dedup-depth step.
  *        Set when locked cross-chat: source_window_end values belong to a different conversation
  *        and cannot be compared to the current chat length.
+ * @param {ReturnType<typeof import('./story-order.js').startStoryOrder>} [params.storyOrder] - The turn's
+ *        story order, when events are ordered by story date
  * @returns {Promise<{ events: object[], debug: object }>} debug.eventFates says what became of every event
  *        the searches found (searchedEventFates)
  */
@@ -584,7 +601,7 @@ function _tagFrame(events, frame) {
  *   collection's search is a step of it
  * @returns {Promise<{events: object[], debug: object}>}
  */
-export async function retrieveEvents({ searchText, keywordQuery, chatLength, settings, liveCollectionIds, ownCollectionKey = null, additionalCandidates, skipLiveQuery, skipContextDedup = false, run }) {
+export async function retrieveEvents({ searchText, keywordQuery, chatLength, settings, liveCollectionIds, ownCollectionKey = null, additionalCandidates, skipLiveQuery, skipContextDedup = false, storyOrder = null, run }) {
     const topK = (settings.eventbase_retrieval_top_k || 8) * 2; // overfetch for re-rank
     const minImportance = settings.eventbase_retrieval_min_importance || 1;
 
@@ -634,13 +651,15 @@ export async function retrieveEvents({ searchText, keywordQuery, chatLength, set
     const halfLife = !chatLength || chatLength === 0 ? 40 : Math.max(40, chatLength * 0.20);
     const dedupDepthForFilter = settings.deduplication_depth ?? 0;
     const visibleThresholdForFilter = dedupDepthForFilter > 0 ? chatLength - dedupDepthForFilter : -1;
+    // Qdrant scores recency and filters the visible messages by message number. Under a story order both are done here
+    // instead, from the story's numbers.
     const rerankParams = {
-        weights: rerankWeights,
+        weights: storyOrder ? { ...rerankWeights, recency: 0 } : rerankWeights,
         chatLength: chatLength || 0,
         halfLife,
         minImportance,
         visibleThreshold: visibleThresholdForFilter,
-        applyContextDedupFilter: !skipContextDedup,
+        applyContextDedupFilter: !skipContextDedup && !storyOrder,
     };
 
     if (log.enabled('lifecycle')) {
@@ -749,13 +768,17 @@ export async function retrieveEvents({ searchText, keywordQuery, chatLength, set
         allCandidates = rawCandidates;
     }
 
+    const order = storyOrder ? await storyOrder.ready : null;
+    const inOrder = event => order?.place(event) ?? event;
+    const contextFilter = { chatLength, settings, skipContextDedup, order };
+
     // An event marked as a copy gives its place to the event it repeats, so one moment takes one seat. The repeated
     // event passes the filters on its own, as the copy passed the database's.
     const hasSeatableImportance = event => event.importance == null || event.importance >= minImportance;
     const { events: withOriginals, replaced } = await replaceEventCopies({
         events: allCandidates,
         collectionKeys: liveCollectionIds ?? [],
-        canTakeSeat: event => hasSeatableImportance(event) && removeEventsVisibleInContext([event], { chatLength, settings, skipContextDedup }).length > 0,
+        canTakeSeat: event => hasSeatableImportance(event) && removeEventsVisibleInContext([inOrder(event)], contextFilter).length > 0,
         settings,
         run,
     });
@@ -763,6 +786,7 @@ export async function retrieveEvents({ searchText, keywordQuery, chatLength, set
         allCandidates = dedupeEventsByIdentity(withOriginals);
         log.verbose(`[EventBase] ${replaced.length} marked cop${replaced.length === 1 ? 'y' : 'ies'} replaced by the event repeated`);
     }
+    if (order) allCandidates = allCandidates.map(inOrder);
 
     // 3. Filter by minimum importance — server already filtered _rerankApplied
     // candidates via the outer range filter in the formula query, so they pass
@@ -804,6 +828,7 @@ export async function retrieveEvents({ searchText, keywordQuery, chatLength, set
     // keywords like "還債的經過" need verbatim substring presence in the user's
     // message, not tokenized any-of). Configurable via `eventbase_anchor_boost`.
     const anchorBoostAmount = _resolveAnchorBoostAmount(settings);
+    const recencyOf = meta => _recencyBonus(meta, order?.lengthOf(meta) ?? chatLength);
 
     const scored = importanceFiltered.map(meta => {
         const anchorBoost = _anchorBoostFor(meta, anchorText, anchorBoostAmount);
@@ -812,8 +837,8 @@ export async function retrieveEvents({ searchText, keywordQuery, chatLength, set
             // Server-side formula already computed the weighted sum (cosine ×
             // RRF×scale + importance + persist + recency_decay). Just add the
             // client-side anchor boost on top — same additive shape as the JS
-            // path's final line.
-            const finalScore = (typeof meta.score === 'number' ? meta.score : 0) + anchorBoost;
+            // path's final line. Under a story order it left recency out.
+            const finalScore = (typeof meta.score === 'number' ? meta.score : 0) + anchorBoost + (order ? weights.recency * recencyOf(meta) : 0);
             return { ...meta, _finalScore: finalScore };
         }
 
@@ -822,7 +847,7 @@ export async function retrieveEvents({ searchText, keywordQuery, chatLength, set
         const cosineScore = eventSimilarityOf(meta);
         const importanceNorm = (meta.importance ?? 5) / 10;
         const persistBonus = meta.should_persist === true ? 1 : 0;
-        const recencyBonus = _recencyBonus(meta, chatLength);
+        const recencyBonus = recencyOf(meta);
 
         const finalScore =
             weights.cosine * cosineScore +
@@ -854,7 +879,7 @@ export async function retrieveEvents({ searchText, keywordQuery, chatLength, set
     }
 
     // 6. Dedup depth — skip events whose source window is already visible in recent context.
-    const contextDedupedEvents = removeEventsVisibleInContext(dedupedEvents, { chatLength, settings, skipContextDedup });
+    const contextDedupedEvents = removeEventsVisibleInContext(dedupedEvents, contextFilter);
 
     if (contextDedupedEvents.length < dedupedEvents.length) {
         log.verbose(`[EventBase] Dedup depth (${settings.deduplication_depth}) removed ${dedupedEvents.length - contextDedupedEvents.length} event(s) already visible in context`);
@@ -882,6 +907,7 @@ export async function retrieveEvents({ searchText, keywordQuery, chatLength, set
                 unimportantEvents: allCandidates.filter(event => !importanceFiltered.includes(event)),
                 replaced,
             }),
+            storyOrder: order?.outcome,
             dualQuery,
             keywordScoringMethod: ebSettings.keyword_scoring_method,
             nativeHybridPrefer: settings.hybrid_native_prefer !== false,

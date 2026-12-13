@@ -300,6 +300,7 @@ These reach every path. On A3 with EventBase's ranking on the server, the minimu
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `deduplication_depth`, Skip visible events | 0, off | Drops events whose window is in the last N messages, already in the prompt |
+| `eventbase_timeline_source`, Event order | `message` | `story_time` orders events by their dates ([Event order](dev_helper.md#event-order)). The server then filters and scores by neither recency nor the last N messages, as both are done in `eventbase-retrieval.js` from the story's numbers |
 | `eventbase_retrieval_top_k` | 10 | How many events go in, plus Agent Mode's, up to `agentic_retrieval_seats` (5). A StoryArc block keeps its own count |
 | `eventbase_retrieval_min_importance` | 1 | Drops events below this importance |
 | `eventbase_score_threshold`, Similarity threshold | 0 | The similarity an event needs. Standard applies it inside its query, and on Qdrant VectFox drops the hits below it. The new-event link pass searches with 0 |

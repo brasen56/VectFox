@@ -25,6 +25,9 @@
  * with its step's signal. A text that fails to embed, or a failed search of the chat's own collection, ends the run, as
  * the turn needs both texts; another chat's collection and an archive continue, costing only their own events.
  *
+ * And the story order (story-order.js): with it, recency and the visible messages are told by the story's numbers and
+ * the messages' own time stamps, and Qdrant is asked for neither.
+ *
  * And copies: an event marked as a copy gives its seat to the event it repeats, and a duplicate is told by the names
  * merged on StoryArc's Entity tab. The search says what became of every event it found.
  *
@@ -495,6 +498,56 @@ describe('retrieveEvents: copies and fates', () => {
         const result = await search([makeEvent(1), makeEvent(2), makeEvent(3), makeEvent(95)], { eventbase_retrieval_top_k: 2, deduplication_depth: 10 });
         expect(Object.values(fatesOf(result)).sort()).toEqual(['below-the-cut', 'in-context', 'sent', 'sent']);
         expect(fatesOf(result).evt_95).toBe('in-context');
+    });
+});
+
+describe('retrieveEvents: events ordered by story date', () => {
+    // The story ran backwards through the message numbers: event 1 is its last, event 9 its first.
+    const place = event => ({ ...event, source_window_end: 100 - event.source_window_end * 10, _storyTime: Date.UTC(1500, 6, 20 - event.source_window_end, 12) });
+    const orderOf = (sceneSpan = null) => ({ listingOf: () => undefined, ready: Promise.resolve({ place, lengthOf: () => 100, sceneSpan, outcome: 'story-time' }) });
+    const alike = i => makeEvent(i, { score: 0.5 });
+    const search = (settings, params = {}) => retrieveEvents({ searchText: 'the duel', keywordQuery: null, chatLength: 100, settings: { ...baseSettings, ...settings }, liveCollectionIds: ['qdrant:col_a'], ...params });
+    const idsOf = result => result.events.map(event => event.event_id);
+    const day = number => Date.UTC(1500, 6, number);
+    let backend;
+
+    beforeEach(() => {
+        const events = [alike(9), alike(5), alike(1)];
+        queryCollectionMock.mockResolvedValue({ hashes: [9, 5, 1], metadata: events });
+        backend = { hybridQueryWithRerank: vi.fn(async () => ({ hashes: [9, 5, 1], metadata: events.map(event => ({ ...event, rerankApplied: true })) })) };
+    });
+    afterEach(() => { vi.mocked(getBackend).mockResolvedValue(null); });
+
+    it('scores recency by the story, so of events alike the story\'s newest ranks first, not the chat\'s', async () => {
+        expect(idsOf(await search({}))).toEqual(['evt_9', 'evt_5', 'evt_1']);
+        const result = await search({}, { storyOrder: orderOf() });
+        expect(idsOf(result)).toEqual(['evt_1', 'evt_5', 'evt_9']);
+        expect(result.debug.storyOrder).toBe('story-time');
+    });
+
+    it('asks Qdrant\'s re-rank for no recency and no visible-message filter, and adds both itself', async () => {
+        vi.mocked(getBackend).mockResolvedValue(backend);
+        const settings = { vector_backend: 'qdrant', eventbase_native_rerank: true, deduplication_depth: 20 };
+        const byStory = await search(settings, { storyOrder: orderOf() });
+        const [, , , , asked] = backend.hybridQueryWithRerank.mock.calls[0];
+        expect(asked.weights.recency).toBe(0);
+        expect(asked.applyContextDedupFilter).toBe(false);
+        // Event 1 is in the story's last 20 messages.
+        expect(idsOf(byStory)).toEqual(['evt_5', 'evt_9']);
+
+        backend.hybridQueryWithRerank.mockClear();
+        await search(settings);
+        const [, , , , askedByNumber] = backend.hybridQueryWithRerank.mock.calls[0];
+        expect(askedByNumber.weights.recency).toBeGreaterThan(0);
+        expect(askedByNumber.applyContextDedupFilter).toBe(true);
+    });
+
+    it('leaves out the events of the time the visible messages cover, another chat\'s too, and none while Skip visible events is off', async () => {
+        const scene = orderOf({ from: day(15), to: day(16) });
+        expect(idsOf(await search({ deduplication_depth: 4 }, { storyOrder: scene, skipContextDedup: true }))).toEqual(['evt_1', 'evt_9']);
+        expect(idsOf(await search({ deduplication_depth: 0 }, { storyOrder: scene }))).toHaveLength(3);
+        // With no time stamp in the messages, another chat's numbers say nothing of what they cover.
+        expect(idsOf(await search({ deduplication_depth: 20 }, { storyOrder: orderOf(), skipContextDedup: true }))).toHaveLength(3);
     });
 });
 

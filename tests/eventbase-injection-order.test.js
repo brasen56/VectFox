@@ -10,7 +10,8 @@
  *   - ties keep their incoming (relevance) order (stable sort),
  *   - across frames (archive vs live), events never interleave — whole frames
  *     are ordered by their real-world recency, live chat last,
- *   - the ordering header is emitted exactly once.
+ *   - the ordering header is emitted exactly once,
+ *   - under story dates, events render in the order of their dates, two of one window too, and the header says so.
  *
  * eventbase-injection.js is self-contained (no SillyTavern host imports), so no
  * module mocks are needed.
@@ -18,6 +19,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { formatEventsForInjectionDetailed, formatStoryArcForInjection } from '../src/features/eventbase/eventbase-injection.js';
+import { storyNumberingOf } from '../src/features/eventbase/story-time-core.js';
 
 /** Minimal event factory. `text` drives the injected summary line. */
 const ev = (o) => ({
@@ -42,6 +44,18 @@ describe('formatEventsForInjectionDetailed — presentation ordering', () => {
         const [one, two] = order(text, 'attack_one', 'attack_two');
         expect(one).toBeGreaterThan(-1);
         expect(one).toBeLessThan(two);
+    });
+
+    it('sorts by story date under the story\'s numbers, whatever the message numbers, and says what message_order is', () => {
+        const dated = (summary, start, day, created_at = 1) => ev({ summary, event_id: summary, source_window_start: start, source_window_end: start + 9, created_at, DateTime: `1500-07-0${day}T10:00:00.000Z` });
+        const events = [dated('last', 10, 9), dated('window_second', 900, 2, 5), dated('window_first', 900, 1, 5)];
+        const { text } = formatEventsForInjectionDetailed(events.map(storyNumberingOf(events).place), settings);
+        const places = order(text, 'window_first', 'window_second', 'last');
+        expect(places).toEqual([...places].sort((a, b) => a - b));
+        expect(text).toContain('by message_order (place in the story)');
+        expect(formatEventsForInjectionDetailed(events, settings).text).toContain('by message_order (position in the conversation)');
+        expect(formatStoryArcForInjection(events.map(storyNumberingOf(events).place), 'chain').text).toContain('starts with its place in the story:');
+        expect(formatStoryArcForInjection(events, 'chain').text).toContain('starts with its position in the conversation:');
     });
 
     it('sinks events with no source_window_end to the end', () => {

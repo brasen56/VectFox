@@ -34,6 +34,7 @@ import { EVENT_OUTCOME, PLANNER_STATE, SEARCH_PATH, plannerSearchReports, withPl
 import { readEntityMerges } from './story-arc-entities.js';
 import { entityNameReader } from './story-arc-entity-core.js';
 import { measureStoryLinkCoverage } from './story-arc-links-core.js';
+import { startStoryOrder } from './story-order.js';
 import { searchEventCollection, vectorDatabaseOf } from './eventbase-search.js';
 import { getBackend, getQueryVector } from '../vector-backend/index.js';
 import { embeddingProviderLabel } from '../embedding/index.js';
@@ -93,11 +94,14 @@ export function describeLlmSetupProblem(feature, reason, problem = '') {
  * Retrieval's entry point, which decides a turn's path: StoryArc mode if it is on, then
  * Agent Mode if it is on, and otherwise the pre-search alone, so callers need no other gate.
  *
- * @param {object} params - Same shape as retrieveEvents params
+ * With events ordered by story date, every path reads them in the one story order started here (startStoryOrder).
+ *
+ * @param {object} turn - Same shape as retrieveEvents params, and what startStoryOrder reads
  * @returns {Promise<{events: object[], debug: object}>}
  */
-export async function retrieveEventsForTurn(params) {
-    const { settings } = params;
+export async function retrieveEventsForTurn(turn) {
+    const { settings } = turn;
+    const params = { ...turn, storyOrder: startStoryOrder(turn) };
     if (isStoryArcActive(settings)) {
         return _retrieveWithStoryArc(params);
     }
@@ -230,7 +234,7 @@ async function _retrieveWithPlanner(params) {
  * @returns {Promise<{events: object[], debug: object}>}
  */
 async function _withPlannedSeats(preSearch, planned, params, tStart) {
-    const { settings, chatLength, skipContextDedup, run } = params;
+    const { settings, chatLength, skipContextDedup, storyOrder, run } = params;
     const withPlannerState = state => ({ ...preSearch, debug: { ...preSearch.debug, planner: { state } } });
     if (!planned) return withPlannerState(PLANNER_STATE.NOTHING_TO_ADD);
     if (planned.isLeftToStoryArc) return withPlannerState(PLANNER_STATE.LEFT_TO_STORY_ARC);
@@ -240,18 +244,21 @@ async function _withPlannedSeats(preSearch, planned, params, tStart) {
     const collectionKeys = params.liveCollectionIds ?? [];
     const seatedEvents = preSearch.events;
     const searchedFates = preSearch.debug?.eventFates ?? [];
+    const order = storyOrder ? await storyOrder.ready : null;
+    const inOrder = event => order?.place(event) ?? event;
     const refusalOf = (event) => {
         if (event.importance != null && event.importance < minImportance) return EVENT_OUTCOME.BELOW_IMPORTANCE;
-        return removeEventsVisibleInContext([event], { chatLength, settings, skipContextDedup }).length > 0 ? '' : EVENT_OUTCOME.IN_CONTEXT;
+        return removeEventsVisibleInContext([event], { chatLength, settings, skipContextDedup, order }).length > 0 ? '' : EVENT_OUTCOME.IN_CONTEXT;
     };
-    const { events: hits, replaced } = await replaceEventCopies({
+    const { events: foundEvents, replaced } = await replaceEventCopies({
         events: planned.searches.flatMap(search => search.hits),
         knownEvents: searchedFates.map(fate => fate.event),
         collectionKeys,
-        canTakeSeat: event => !refusalOf(event),
+        canTakeSeat: event => !refusalOf(inOrder(event)),
         settings,
         run,
     });
+    const hits = foundEvents.map(inOrder);
     let nextHit = 0;
     const searches = planned.searches.map(search => ({ ...search, hits: hits.slice(nextHit, nextHit += search.hits.length) }));
     const hitLists = searches.map(search => search.hits);

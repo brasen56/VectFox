@@ -104,7 +104,9 @@ export function estimateStoryLinkPass(eventCount, pricePerToken, parallelCalls) 
 /**
  * An event's place in true chat order: its `timeline_sort_key`, or for an older event
  * without one its window start and order on the same scale, so a mixed set compares
- * as one sequence.
+ * as one sequence. With the Event order setting on Story date, events are read under the
+ * story's numbers (story-time-core.js), so here and below an event's place, its window
+ * and the messages between two events are the story's.
  *
  * @param {object} event
  * @returns {number}
@@ -320,6 +322,17 @@ export function buildStoryLinkGraph(events, keepsLink = () => true) {
         });
     }
     return { parents, children };
+}
+
+/**
+ * How many links point to an event later than their own, as links made in another order can: by message number, read by
+ * story date.
+ * @param {object[]} events
+ * @returns {number}
+ */
+export function countLinksToLaterEvents(events) {
+    const eventById = eventsByEventId(events);
+    return events.flatMap(event => (event.story_links ?? []).filter(link => eventById.get(link.event_id)?.source_window_start > event.source_window_start)).length;
 }
 
 /**

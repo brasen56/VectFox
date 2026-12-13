@@ -8,6 +8,8 @@
  * ============================================================================
  */
 
+import { isUnderStoryNumbers } from './story-time-core.js';
+
 // ---------------------------------------------------------------------------
 // JSON format
 // ---------------------------------------------------------------------------
@@ -182,8 +184,11 @@ function _formatAsSummaryOnly(events) {
  * events are in chronological order and which field encodes it. A silent
  * re-order only half-helps; naming the ordering makes it usable.
  */
-const INJECTION_HEADER =
-    'Past events, ordered oldest → newest by message_order (position in the conversation). '
+/** What an event's number says in a block's header: its place among the messages, or under its story numbers, in the story. */
+const placeMeaningOf = events => (events.some(isUnderStoryNumbers) ? 'place in the story' : 'position in the conversation');
+
+const injectionHeaderOf = placeMeaning =>
+    `Past events, ordered oldest → newest by message_order (${placeMeaning}). `
     + "Use each event's DateTime/scene_time to place it on the story timeline. "
     + 'context_relevance_rank shows how closely each event matches the current moment '
     + '(1 = closest match) — this is retrieval relevance, NOT story importance '
@@ -198,7 +203,9 @@ const INJECTION_HEADER =
  * deterministic, monotonic within a conversation. NOT the LLM-extracted
  * `DateTime`, which is nullable and can mis-parse — a bad parse would teleport
  * an event across the timeline. DateTime/scene_time still print per event as
- * labels the model can read.
+ * labels the model can read. With the Event order setting on Story date, events come
+ * under numbers made from those dates, slips and gaps mended (story-time-core.js), and
+ * are sorted by their exact place in the story.
  *
  * Cross-frame safety: `source_window_end` is a message index within ONE
  * conversation, so it is meaningless across collections (archive chats,
@@ -215,11 +222,11 @@ const INJECTION_HEADER =
  * @returns {object[]} new array, same members, presentation order
  */
 function _orderEventsForPresentation(events) {
-    const byWindow = (a, b) => {
-        const av = typeof a.source_window_end === 'number' ? a.source_window_end : Infinity;
-        const bv = typeof b.source_window_end === 'number' ? b.source_window_end : Infinity;
-        return av - bv;
+    const placeOf = (event) => {
+        if (isUnderStoryNumbers(event)) return event.timeline_sort_key;
+        return typeof event.source_window_end === 'number' ? event.source_window_end : Infinity;
     };
+    const byWindow = (a, b) => placeOf(a) - placeOf(b);
 
     // Fast path: a single (or absent) frame — no cross-conversation risk.
     const frames = new Set(events.map(e => e._sortFrame ?? '__default__'));
@@ -255,16 +262,16 @@ function _orderEventsForPresentation(events) {
 // StoryArc block
 // ---------------------------------------------------------------------------
 
-const STORY_LINE_NOTE = 'Each line starts with its position in the conversation: a smaller # happened earlier. Do not quote these numbers.';
+const storyLineNoteOf = placeMeaning => `Each line starts with its ${placeMeaning}: a smaller # happened earlier. Do not quote these numbers.`;
 
 const STORY_ARC_HEADER_BY_SHAPE = {
-    scene: `Earlier events tied to this moment, oldest → newest. ${STORY_LINE_NOTE}`,
-    first_time: `The earliest recorded events about this, oldest → newest, with the events closest to what is being asked. ${STORY_LINE_NOTE}`,
-    last_time: `The latest recorded events about this, oldest → newest, with the events closest to what is being asked. ${STORY_LINE_NOTE}`,
-    chain: `The events of this thread, oldest → newest. ${STORY_LINE_NOTE}`,
-    why: `The events leading up to this, oldest → newest, each with its cause. ${STORY_LINE_NOTE}`,
-    bigger_plot: `Events connected to this matter, oldest → newest. ${STORY_LINE_NOTE}`,
-    current: `The latest events of this thread, newest → oldest. ${STORY_LINE_NOTE}`,
+    scene: 'Earlier events tied to this moment, oldest → newest.',
+    first_time: 'The earliest recorded events about this, oldest → newest, with the events closest to what is being asked.',
+    last_time: 'The latest recorded events about this, oldest → newest, with the events closest to what is being asked.',
+    chain: 'The events of this thread, oldest → newest.',
+    why: 'The events leading up to this, oldest → newest, each with its cause.',
+    bigger_plot: 'Events connected to this matter, oldest → newest.',
+    current: 'The latest events of this thread, newest → oldest.',
 };
 
 /**
@@ -286,7 +293,7 @@ export function formatStoryArcForInjection(events, shape, entityNames = []) {
     const lines = (shape === 'current' ? ordered.reverse() : ordered).map(formatStoryLine);
     return {
         text: [
-            STORY_ARC_HEADER_BY_SHAPE[shape] ?? STORY_ARC_HEADER_BY_SHAPE.chain,
+            `${STORY_ARC_HEADER_BY_SHAPE[shape] ?? STORY_ARC_HEADER_BY_SHAPE.chain} ${storyLineNoteOf(placeMeaningOf(ordered))}`,
             ...entityNames.map(({ name, keptName }) => `${name} is written ${keptName} here.`),
             ...lines,
         ].join('\n'),
@@ -329,7 +336,7 @@ export function formatEventsForInjectionDetailed(events, _settings) {
             : _formatAsJson(ordered);
 
     return {
-        text: `${INJECTION_HEADER}\n${body}`,
+        text: `${injectionHeaderOf(placeMeaningOf(ordered))}\n${body}`,
         includedCount: ordered.length,
         requestedCount: events.length,
     };

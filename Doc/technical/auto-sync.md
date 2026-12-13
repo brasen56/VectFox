@@ -181,6 +181,9 @@ of 389 messages whose events reach 9,329, the next message is number 389, among 
 message number for story order: StoryArc links a new event only to events of lower numbers and puts it early on its
 timeline, and Summarizer Injection takes the highest numbers for the newest. So the new events read as old ones.
 
+This fixes the numbers of messages still to come. Events whose stored numbers are already out of story order stay that
+way, and the [Event order](dev_helper.md#event-order) setting reads those by story date instead.
+
 The AutoSync page's **Message numbers** block shows when that is the case. **Line up numbers** keeps a numbering gap on
 the last message EventBase read: `extra.vectfox_numbering_gap = { count, hashes }`, saved in the chat file. Story order
 (`storyOrderOf` in [chat-messages-core.js](../../src/shared/chat-messages-core.js)) puts `count` places right after that

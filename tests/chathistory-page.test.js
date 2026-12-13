@@ -17,7 +17,7 @@ const { chatHistoryPageMarkup } = await import('../src/features/settings-panel/c
 const WIRED_IDS = [
     'VectFox_eventbase_min_importance_store', 'VectFox_eventbase_max_events_per_window', 'VectFox_eventbase_temperature',
     'VectFox_eventbase_max_tokens', 'VectFox_eventbase_timeout_ms', 'VectFox_eventbase_disable_pipeline', 'VectFox_eventbase_retrieval_top_k',
-    'VectFox_eventbase_retrieval_min_importance', 'VectFox_eventbase_score_threshold', 'VectFox_eventbase_injection_format', 'VectFox_eventbase_cosine_plugin_warning',
+    'VectFox_eventbase_retrieval_min_importance', 'VectFox_eventbase_score_threshold', 'VectFox_eventbase_injection_format', 'VectFox_eventbase_timeline_source', 'VectFox_eventbase_cosine_plugin_warning',
     'VectFox_eventbase_rerank_w_cosine', 'VectFox_eventbase_rerank_w_importance', 'VectFox_eventbase_rerank_w_persist',
     'VectFox_eventbase_rerank_w_recency', 'VectFox_eventbase_reset_weights', 'VectFox_eventbase_prompt_reset', 'VectFox_eventbase_custom_prompt',
 ];
@@ -68,6 +68,10 @@ describe('ChatHistory page markup', () => {
         for (const id of ['VectFox_eventbase_rerank_w_cosine', 'VectFox_eventbase_rerank_w_importance', 'VectFox_eventbase_rerank_w_persist', 'VectFox_eventbase_rerank_w_recency']) {
             expect(limitsOf(id), id).toEqual(['0', '1', '0.05']);
         }
+    });
+
+    it('offers the two event orders, by message number first', () => {
+        expect([...document.querySelectorAll('#VectFox_eventbase_timeline_source option')].map(option => option.value)).toEqual(['message', 'story_time']);
     });
 
     it('offers the three injection formats, and puts each reset button in its card\'s header', () => {
