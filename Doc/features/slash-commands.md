@@ -77,7 +77,7 @@ Want to see what it gives? Send it to a popup:
 
 Nothing found gives an empty text. With no chat open, or no collection to search, a toast says so and it gives nothing. A search that fails stops the script with an error, so the variable keeps what it held before. So does a search that takes longer than a reply's search may: the **Retrieval timeout** on the **Core** page, in the **Advanced** view, plus Agent Mode's or StoryArc's timeouts when one is on. Its error names the step that was still running, so a slow embedding provider never holds your script.
 
-A search costs the same as a reply's search. That's an embedding call, plus the LLM calls your modes make on a reply. With StoryArc mode on, that's its router's call, and up to 2 more for a question about the story's past. With StoryArc mode off and Agent Mode on, it's the planner's call. That's why step 1 above matters: with **Search memory on each reply** still on, every message pays for 2 searches.
+A search costs the same as a reply's search. That's an embedding call, plus the LLM calls your modes make on a reply. With StoryArc mode on, that's its router's call, and up to 2 more for a question about the story's past. With Agent Mode on, it's the planner's call, which StoryArc mode skips once the chat has its links. That's why step 1 above matters: with **Search memory on each reply** still on, every message pays for 2 searches.
 
 `/vf-search` works whatever **Search memory on each reply** says. That switch only decides whether a reply searches by itself.
 

@@ -15,6 +15,8 @@ import {
     AGENTIC_MAX_TOKENS_MIN,
     AGENTIC_PLANNER_TIMEOUT_DEFAULT_MS,
     AGENTIC_QUERY_TIMEOUT_DEFAULT_MS,
+    AGENTIC_SEATS_MAX,
+    AGENTIC_SEATS_MIN,
     AGENTIC_TIMEOUT_MAX_MS,
     AGENTIC_TIMEOUT_MIN_MS,
 } from '../../shared/constants.js';
@@ -32,7 +34,13 @@ function agentModeCard() {
     return `<section class="vfx-card">
         ${cardHeader({ icon: 'fa-robot', title: 'Agent Mode', description: 'An LLM planner writes searches beside the normal one on each reply. Qdrant only.' })}
         <div class="vfx-card-body vfx-grid">
-            ${switchRow({ id: 'VectFox_agentic_retrieval_enabled', title: 'Use Agent Mode', description: 'Adds up to 5 events the normal search missed. StoryArc mode, when on, runs instead.', isSpan: true })}
+            ${switchRow({ id: 'VectFox_agentic_retrieval_enabled', title: 'Use Agent Mode', description: 'Adds events the normal search missed. In StoryArc mode, runs until a chat has links.', isSpan: true })}
+            ${field([
+                fieldLabel({ text: 'Events added', forId: 'VectFox_agentic_seats', hasHelp: true }),
+                sliderNumber({ id: 'VectFox_agentic_seats', min: AGENTIC_SEATS_MIN, max: AGENTIC_SEATS_MAX, step: 1, title: 'Events' }),
+                hint({ text: 'The most events its searches may add to a reply, on top of Events per reply.' }),
+                detail({ text: 'More help a long chat, and make the prompt longer. To keep the prompt shorter, lower this one rather than Events per reply, which also narrows the normal search.' }),
+            ], { isAdvanced: true })}
             ${field([
                 fieldLabel({ text: 'Searches per reply', forId: 'VectFox_agentic_max_queries' }),
                 sliderNumber({ id: 'VectFox_agentic_max_queries', min: 1, max: 6, step: 1, title: 'Searches' }),

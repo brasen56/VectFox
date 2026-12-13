@@ -25,6 +25,9 @@
  * with its step's signal. A text that fails to embed, or a failed search of the chat's own collection, ends the run, as
  * the turn needs both texts; another chat's collection and an archive continue, costing only their own events.
  *
+ * And copies: an event marked as a copy gives its seat to the event it repeats, and a duplicate is told by the names
+ * merged on StoryArc's Entity tab. The search says what became of every event it found.
+ *
  * NOTE on mocking ./log.js: the `import { log }` line must still EXIST in the
  * source for the `log` binding to resolve to this mock. If someone deletes that
  * import again, `log` becomes an undefined reference and the call-time tests
@@ -38,9 +41,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 // --- mock every DIRECT dependency of src/features/eventbase/eventbase-retrieval.js ---
 const queryCollectionMock = vi.fn();
 const getQueryVectorMock = vi.fn();
+const getChunkMock = vi.fn();
 vi.mock('../src/features/vector-backend/vector-api.js', () => ({
     queryCollection: (...a) => queryCollectionMock(...a),
     getQueryVector: (...a) => getQueryVectorMock(...a),
+    getChunk: (...a) => getChunkMock(...a),
 }));
 
 /** A distinct fake embedding per query text, so tests can tell which vector went where. */
@@ -60,6 +65,13 @@ vi.mock('../src/shared/collection-ids.js', () => ({
 
 vi.mock('../src/features/eventbase/eventbase-schema.js', () => ({
     parseEmbedText: vi.fn(() => ({})),
+}));
+
+// The Entity tab's merges of every collection a test searches.
+let entityMerges = {};
+vi.mock('../src/features/collections/index.js', () => ({
+    getCollectionMeta: () => ({ storyEntityMerges: entityMerges }),
+    setCollectionMeta: vi.fn(),
 }));
 
 const checkPluginAvailableMock = vi.fn(async () => true);
@@ -132,6 +144,8 @@ beforeEach(() => {
     getQueryVectorMock.mockImplementation(async (_backend, text) => vectorFor(text));
     checkPluginAvailableMock.mockReset();
     checkPluginAvailableMock.mockResolvedValue(true);
+    getChunkMock.mockReset().mockResolvedValue(null);
+    entityMerges = {};
 });
 
 describe('retrieveEvents', () => {
@@ -445,6 +459,42 @@ describe('retrieveEvents', () => {
 
         // Only the importance-9 event survives the >=5 filter.
         expect(debug.afterImportanceFilter).toBe(1);
+    });
+});
+
+describe('retrieveEvents: copies and fates', () => {
+    const search = (events, settings = {}) => {
+        queryCollectionMock.mockResolvedValue({ hashes: events.map((_, i) => i + 1), metadata: events });
+        return retrieveEvents({ searchText: 'who found the ledger', keywordQuery: null, chatLength: 100, settings: { ...baseSettings, ...settings }, liveCollectionIds: ['col_a'] });
+    };
+    const fatesOf = result => Object.fromEntries(result.debug.eventFates.map(fate => [fate.event.event_id, fate.outcome]));
+    const copyOfEvent = (i, repeatedId, overrides = {}) => makeEvent(i, { continuity: { v: 1, duplicate_of: { event_id: repeatedId, status: 'active' } }, ...overrides });
+
+    it('sends the event a marked copy repeats, once, read from the collection when the search missed it', async () => {
+        getChunkMock.mockResolvedValue({ hash: 99, text: 'the original', metadata: makeEvent(9, { score: undefined }) });
+        const result = await search([copyOfEvent(1, 'evt_9'), copyOfEvent(2, 'evt_9'), makeEvent(3)]);
+        expect(result.events.map(event => event.event_id)).toEqual(['evt_9', 'evt_3']);
+        expect(getChunkMock).toHaveBeenCalledTimes(1);
+        expect(fatesOf(result)).toEqual({ evt_9: 'sent', evt_3: 'sent', evt_1: 'replaced-by-original', evt_2: 'replaced-by-original' });
+    });
+
+    it('keeps the copy when the event it repeats is below Minimum importance', async () => {
+        const result = await search([copyOfEvent(1, 'evt_2'), makeEvent(2, { importance: 1 })], { eventbase_retrieval_min_importance: 4 });
+        expect(fatesOf(result)).toEqual({ evt_1: 'sent', evt_2: 'below-importance' });
+    });
+
+    it('tells a duplicate by the names merged on the Entity tab', async () => {
+        const scene = { event_type: 'battle', source_window_end: 10, score: 0.5 };
+        const events = [makeEvent(1, { ...scene, characters: ['Nora Vale', 'Rin Ashford'] }), makeEvent(2, { ...scene, score: 0.4, characters: ['Nora', 'Rin'] })];
+        expect(fatesOf(await search(events))).toEqual({ evt_1: 'sent', evt_2: 'sent' });
+        entityMerges = { 'Nora Vale': ['Nora'], 'Rin Ashford': ['Rin'] };
+        expect(fatesOf(await search(events))).toEqual({ evt_1: 'sent', evt_2: 'repeats-another' });
+    });
+
+    it('says which events ranked below the cut, and which are still in the prompt', async () => {
+        const result = await search([makeEvent(1), makeEvent(2), makeEvent(3), makeEvent(95)], { eventbase_retrieval_top_k: 2, deduplication_depth: 10 });
+        expect(Object.values(fatesOf(result)).sort()).toEqual(['below-the-cut', 'in-context', 'sent', 'sent']);
+        expect(fatesOf(result).evt_95).toBe('in-context');
     });
 });
 

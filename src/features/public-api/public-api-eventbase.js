@@ -214,8 +214,8 @@ export function createEventBaseGroup({ isReady, readSettings, writeQuestions }) 
     /**
      * `eventBase.search()`: the text VectFox would inject from EventBase for a text on a reply, and its events, from the
      * reply's own retrieval on the open chat (searchEventBaseAsReply): the collection in use, the search, the re-rank,
-     * StoryArc mode and Agent Mode go as on a reply, with the model calls they make there (StoryArc's router, or with
-     * StoryArc mode off, Agent Mode's planner), and nothing reaches the prompt. With no text it searches with what a
+     * StoryArc mode and Agent Mode go as on a reply, with the model calls they make there (StoryArc's router, and
+     * Agent Mode's planner until StoryArc has the chat's links), and nothing reaches the prompt. With no text it searches with what a
      * reply would. A `chatId` given is the chat the search must be about, which must be the open one.
      * @param {{text?: string, chatId?: string}} [request]
      * @returns {Promise<Readonly<object>>} `{ ok: true, chatId, injectionText, events }`, or a refusal with

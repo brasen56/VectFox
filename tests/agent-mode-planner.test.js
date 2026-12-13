@@ -1,8 +1,12 @@
 /**
- * Tests for Agent Mode's planner with StoryArc mode off (src/features/eventbase/agentic-retrieval.js).
+ * Tests for Agent Mode's planner with StoryArc mode off (src/features/eventbase/agentic-retrieval.js). Both modes on
+ * together is in story-arc-retrieval.test.js.
  *
  * Guards that:
- *   - the pre-search keeps every seat it won, and the planner's searches add up to 5 from outside its results,
+ *   - the pre-search keeps every seat it won, and the planner's searches add up to Events added more, an event the
+ *     pre-search found and cut included,
+ *   - a marked copy gives its seat to the event it repeats, and names merged on the Entity tab count as one person,
+ *   - the turn reports which searches answered and what became of each event,
  *   - there is no second rerank,
  *   - the planner runs alongside the pre-search, and sees none of its hits,
  *   - a failed planner or query leaves the turn with what still works, and every degrade is announced,
@@ -15,14 +19,17 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const queryCollectionMock = vi.fn();
 const getQueryVectorMock = vi.fn();
+const getChunkMock = vi.fn();
 vi.mock('../src/features/vector-backend/index.js', () => ({
     queryCollection: (...args) => queryCollectionMock(...args),
     listChunks: vi.fn(),
+    getChunk: (...args) => getChunkMock(...args),
     getQueryVector: (...args) => getQueryVectorMock(...args),
     getBackendForCollection: vi.fn(),
     getBackend: vi.fn(async () => ({ name: 'qdrant' })),
 }));
-vi.mock('../src/features/collections/index.js', () => ({ getCollectionMeta: () => ({}), setCollectionMeta: vi.fn() }));
+let entityMerges = {};
+vi.mock('../src/features/collections/index.js', () => ({ getCollectionMeta: () => ({ storyEntityMerges: entityMerges }), setCollectionMeta: vi.fn() }));
 // A search text is one piece here; tests/search-pieces-core.test.js covers the cutting.
 vi.mock('../src/features/embedding/index.js', () => ({
     searchPieces: text => (String(text ?? '').trim() ? [text] : []),
@@ -97,6 +104,7 @@ vi.mock('../src/sillytavern/log.js', () => ({
 }));
 
 const { retrieveEventsForTurn, describeLlmSetupProblem, _resolveAgenticLLMConfig, testAgentModeConnection, testStoryArcConnection } = await import('../src/features/eventbase/agentic-retrieval.js');
+const { searchReportOf } = await import('../src/features/eventbase/search-report-core.js');
 const { RunEndedError, startTimedRun } = await import('../src/shared/timed-run.js');
 
 const COLLECTION = 'qdrant:vf_eventbase_chat';
@@ -104,7 +112,15 @@ const event = (id, extra = {}) => ({ event_id: id, source_window_start: 100, sou
 const ids = events => events.map(item => item.event_id);
 
 const kept = [event('kept1'), event('kept2')];
-const preSearch = { events: kept, poolEvents: [...kept, event('trimmed')], debug: { rawCount: 3 } };
+const eventFates = [...kept.map(item => ({ event: item, outcome: 'sent', other: null })), { event: event('trimmed'), outcome: 'below-the-cut', other: null }];
+const preSearch = { events: kept, debug: { rawCount: 3, eventFates } };
+/** The pre-search as it came: nothing added, and no failure to report. */
+const expectPreSearchAlone = (result) => {
+    expect(result.events).toBe(kept);
+    expect(result.debug.rawCount).toBe(3);
+    expect(result.debug.failedSearchCount).toBeUndefined();
+    expect(result.debug.agenticMode).toBeUndefined();
+};
 const agentOn = { vector_backend: 'qdrant', agentic_retrieval_enabled: true, agent_provider: 'openrouter', agent_model: 'agent-model' };
 const baseParams = { keywordQuery: 'Where did Nora go?', searchText: 'recent chat', chatLength: 3000, liveCollectionIds: [COLLECTION] };
 /** The turn's EventBase search run, as runEventBaseRetrieval gives it; a preview's has no limit. */
@@ -128,19 +144,46 @@ beforeEach(() => {
     retrieveEventsMock.mockResolvedValue(preSearch);
     getQueryVectorMock.mockReset();
     getQueryVectorMock.mockResolvedValue([0.1, 0.2, 0.3]);
+    getChunkMock.mockReset().mockResolvedValue(null);
+    entityMerges = {};
     rateLimiterExecuteMock.mockReset();
     rateLimiterExecuteMock.mockImplementation(call => call());
 });
 
 describe('Agent Mode seats', () => {
-    it('keeps every pre-search seat, and adds the queries\' events from outside its results', async () => {
+    it('keeps every pre-search seat, and adds the queries\' events that have none, one it found and cut included', async () => {
         planReturns({ queries: ['first query', 'second query'], rationale: 'why' });
         hitsReturn({
             'first query': [event('kept1'), event('trimmed'), event('new1'), event('new2')],
             'second query': [event('new3')],
         });
         const result = await callAgent();
-        expect(ids(result.events)).toEqual(['kept1', 'kept2', 'new1', 'new3', 'new2']);
+        expect(ids(result.events)).toEqual(['kept1', 'kept2', 'trimmed', 'new3', 'new1', 'new2']);
+    });
+
+    it('adds as many as Events added says', async () => {
+        planReturns({ queries: ['only query'] });
+        hitsReturn({ 'only query': Array.from({ length: 20 }, (_, place) => event(`new${place}`)) });
+        expect((await callAgent({ ...agentOn, agentic_retrieval_seats: 10 })).events).toHaveLength(12);
+        expect((await callAgent({ ...agentOn, agentic_retrieval_seats: 1 })).events).toHaveLength(3);
+    });
+
+    it('seats the event a marked copy repeats, read from the collection once, and no second copy of it', async () => {
+        const copy = id => event(id, { continuity: { v: 1, duplicate_of: { event_id: 'original', status: 'active' } } });
+        getChunkMock.mockResolvedValue({ hash: 9, text: 'the original', metadata: event('original') });
+        planReturns({ queries: ['first query', 'second query'] });
+        hitsReturn({ 'first query': [copy('copy1')], 'second query': [copy('copy2'), event('new1')] });
+        const result = await callAgent();
+        expect(ids(result.events)).toEqual(['kept1', 'kept2', 'original', 'new1']);
+        expect(getChunkMock).toHaveBeenCalledTimes(1);
+        expect(result.events[2]._sortFrame).toBe(COLLECTION);
+    });
+
+    it('gives a copy of a pre-search seat no seat', async () => {
+        planReturns({ queries: ['only query'] });
+        hitsReturn({ 'only query': [event('copy', { continuity: { v: 1, duplicate_of: { event_id: 'kept1', status: 'active' } } }), event('new1')] });
+        expect(ids((await callAgent()).events)).toEqual(['kept1', 'kept2', 'new1']);
+        expect(getChunkMock).not.toHaveBeenCalled();
     });
 
     it('adds at most 5, and runs no second rerank', async () => {
@@ -192,11 +235,36 @@ describe('Agent Mode seats', () => {
 
     it('gives no seat to a duplicate of a pre-search seat', async () => {
         const scene = { event_type: 'battle', characters: ['Nora', 'Rin'] };
-        retrieveEventsMock.mockResolvedValue({ events: [event('kept', { ...scene, source_window_end: 100 })], poolEvents: [], debug: {} });
+        retrieveEventsMock.mockResolvedValue({ events: [event('kept', { ...scene, source_window_end: 100 })], debug: {} });
         planReturns({ queries: ['only query'] });
         hitsReturn({ 'only query': [event('twin', { ...scene, source_window_end: 103 }), event('later', { ...scene, source_window_end: 400 })] });
         const result = await callAgent();
         expect(ids(result.events)).toEqual(['kept', 'later']);
+    });
+
+    it('counts names merged on the Entity tab as one person when it looks for a duplicate', async () => {
+        const seated = event('kept', { event_type: 'battle', characters: ['Nora Vale', 'Rin Ashford'], source_window_end: 100 });
+        retrieveEventsMock.mockResolvedValue({ events: [seated], debug: {} });
+        planReturns({ queries: ['only query'] });
+        hitsReturn({ 'only query': [event('twin', { event_type: 'battle', characters: ['Nora', 'Rin'], source_window_end: 100 })] });
+        expect(ids((await callAgent()).events)).toEqual(['kept', 'twin']);
+        entityMerges = { 'Nora Vale': ['Nora'], Rin: ['Rin Ashford'] };
+        expect(ids((await callAgent()).events)).toEqual(['kept']);
+    });
+
+    it('reports which searches answered, what each found, and why an event was not sent', async () => {
+        planReturns({ queries: ['first query', 'second query'] });
+        hitsReturn({ 'first query': [event('low', { importance: 1 }), event('trimmed'), event('new1')], 'second query': [event('new2')] });
+        const report = searchReportOf((await callAgent({ ...agentOn, agentic_retrieval_seats: 1, eventbase_retrieval_min_importance: 3 })).debug);
+        expect(report.path).toBe('normal-and-planner');
+        expect(report.plannerState).toBe('ran');
+        expect(report.plannerSearches).toEqual([
+            { queryText: 'first query', hitCount: 3, addedCount: 1, isClosestSent: false },
+            { queryText: 'second query', hitCount: 1, addedCount: 0, isClosestSent: false },
+        ]);
+        expect(report.eventFates.map(fate => [fate.event.event_id, fate.outcome])).toEqual([
+            ['kept1', 'sent'], ['kept2', 'sent'], ['trimmed', 'added-by-planner'], ['low', 'below-importance'], ['new1', 'no-planner-seat'], ['new2', 'no-planner-seat'],
+        ]);
     });
 });
 
@@ -267,7 +335,7 @@ describe('Agent Mode failures', () => {
     });
 
     it('warns which setting is missing when the connection cannot run, and keeps the pre-search', async () => {
-        expect(await callAgent({ ...agentOn, agent_model: '', chat_model: '' })).toBe(preSearch);
+        expectPreSearchAlone(await callAgent({ ...agentOn, agent_model: '', chat_model: '' }));
         expect(postChatCompletionMock).not.toHaveBeenCalled();
         expect(notifySetupIncompleteMock).toHaveBeenCalledWith('Agent Mode', describeLlmSetupProblem('Agent Mode', 'missing_model'));
     });
@@ -315,7 +383,7 @@ describe('Agent Mode failures', () => {
         postChatCompletionMock.mockRejectedValue(Object.assign(new Error('model gone'), { code: 'invalid_model_config' }));
         const result = await callAgent();
         expect(notifyInvalidModelMock).toHaveBeenCalledWith('model gone');
-        expect(result).toBe(preSearch);
+        expectPreSearchAlone(result);
     });
 
     it('keeps the pre-search\'s own failure first, and adds the planner\'s to the count', async () => {
@@ -326,7 +394,7 @@ describe('Agent Mode failures', () => {
 
     it('stays quiet on an empty plan, which means nothing to search', async () => {
         planReturns({ queries: [] });
-        expect(await callAgent()).toBe(preSearch);
+        expectPreSearchAlone(await callAgent());
         expect(queryCollectionMock).not.toHaveBeenCalled();
     });
 

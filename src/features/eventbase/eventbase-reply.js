@@ -55,8 +55,8 @@ function buildSearchQuery(chat, settings) {
  * The block EventBase would inject for a text on a reply, and its events: the reply's own retrieval in a quiet preview
  * (previewEventBaseRetrieval), on the open chat, so the collection in use, the search, the re-rank, the thresholds,
  * StoryArc mode and Agent Mode go as on a reply, with the model calls they make there (retrieveEventsForTurn:
- * StoryArc's router, or with StoryArc mode off, Agent Mode's planner), within a reply search's time limit, and nothing
- * reaches the prompt. With no text it
+ * StoryArc's router, and Agent Mode's planner until StoryArc has the chat's links), within a reply search's time limit,
+ * and nothing reaches the prompt. With no text it
  * searches with what a reply would (buildSearchQuery). /vf-search and the public API's eventBase.search() run it (§3.1
  * of InternalProject/Vectfox/plans/slash-commands.md), whatever Search memory on each reply says: with it off, a Quick
  * Reply's /vf-search is the chat's one search, its block placed where the user puts it (§3.6).

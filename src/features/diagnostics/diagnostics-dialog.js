@@ -14,7 +14,7 @@
 import { extension_settings } from '../../sillytavern/settings.js';
 import { openPanelPopup } from '../../sillytavern/popup.js';
 import { log } from '../../sillytavern/log.js';
-import { bindGeneBehaviours, scrollPageToTop, setShown } from '../../shared/gui-dna/gene-behaviours.js';
+import { bindGeneBehaviours, scrollPageToTop, setCollapsed, setShown } from '../../shared/gui-dna/gene-behaviours.js';
 import { getModelField, getModelFromSettings, getProviderConfig, resolveEmbeddingProfile, resolveProviderApiUrl } from '../embedding/index.js';
 import { backendHealthView, probeCurrentBackend } from './backend-health.js';
 import { runQueryTest } from './query-tester.js';
@@ -264,7 +264,8 @@ async function runQuery() {
     try {
         const run = await runQueryTest(message);
         if (!dialog) return;
-        partOf('query-results').innerHTML = queryResultsMarkup(queryOutcome(run.eventBase, run), run.eventBase);
+        partOf('query-results').innerHTML = queryResultsMarkup(queryOutcome(run.eventBase, run), run.eventBase, run.report);
+        for (const list of partOf('query-results').querySelectorAll('[data-diag-report-list]')) setCollapsed(list, true);
         for (const output of partOf('query-results').querySelectorAll('textarea')) output.readOnly = true;
         setText('query-state', '');
     } catch (error) {

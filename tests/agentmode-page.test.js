@@ -13,6 +13,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
     AGENTIC_MAX_TOKENS_MAX,
     AGENTIC_MAX_TOKENS_MIN,
+    AGENTIC_SEATS_MAX,
+    AGENTIC_SEATS_MIN,
     AGENTIC_TIMEOUT_MAX_MS,
     AGENTIC_TIMEOUT_MIN_MS,
 } from '../src/shared/constants.js';
@@ -21,7 +23,7 @@ const { agentModePageMarkup } = await import('../src/features/settings-panel/age
 
 // The ids settings-panel.js wires on the AgentMode page.
 const WIRED_IDS = [
-    'VectFox_agentic_retrieval_enabled', 'VectFox_agentic_max_queries', 'VectFox_agentic_chat_depth', 'VectFox_agentic_provider',
+    'VectFox_agentic_retrieval_enabled', 'VectFox_agentic_seats', 'VectFox_agentic_max_queries', 'VectFox_agentic_chat_depth', 'VectFox_agentic_provider',
     'VectFox_agentic_model', 'VectFox_agentic_openrouter_row', 'VectFox_agentic_openrouter_apikey', 'VectFox_agentic_openrouter_apikey_clear',
     'VectFox_agentic_vllm_row', 'VectFox_agentic_vllm_url', 'VectFox_agentic_vllm_apikey', 'VectFox_agentic_vllm_apikey_clear',
     'VectFox_agentic_max_tokens', 'VectFox_agentic_timeout', 'VectFox_agentic_query_timeout',
@@ -61,10 +63,11 @@ describe('AgentMode page markup', () => {
         }
     });
 
-    it('pairs a slider with the two short ranges only, and holds the other boxes to the limits retrieval clamps to', () => {
+    it('pairs a slider with the three short ranges only, and holds the other boxes to the limits retrieval clamps to', () => {
         const ranges = [...document.querySelectorAll('.vfx-range[data-vfx-slider-for]')];
-        expect(ranges.map(range => range.dataset.vfxSliderFor)).toEqual(['VectFox_agentic_max_queries', 'VectFox_agentic_chat_depth']);
+        expect(ranges.map(range => range.dataset.vfxSliderFor)).toEqual(['VectFox_agentic_seats', 'VectFox_agentic_max_queries', 'VectFox_agentic_chat_depth']);
         for (const range of ranges) expect([range.min, range.max, range.step], range.dataset.vfxSliderFor).toEqual(limitsOf(range.dataset.vfxSliderFor));
+        expect(limitsOf('VectFox_agentic_seats')).toEqual([String(AGENTIC_SEATS_MIN), String(AGENTIC_SEATS_MAX), '1']);
         expect(limitsOf('VectFox_agentic_max_queries')).toEqual(['1', '6', '1']);
         expect(limitsOf('VectFox_agentic_chat_depth')).toEqual(['1', '10', '1']);
         for (const id of ['VectFox_agentic_timeout', 'VectFox_agentic_query_timeout']) {
@@ -74,9 +77,9 @@ describe('AgentMode page markup', () => {
         expect(document.getElementById('VectFox_agentic_retrieval_enabled').getAttribute('role')).toBe('switch');
     });
 
-    it('shows the two ranges, the token cap and the Timeouts card only in the Advanced view', () => {
+    it('shows the three ranges, the token cap and the Timeouts card only in the Advanced view', () => {
         const advanced = [...document.querySelectorAll('.is-advanced')].map(box => (box.matches('.vfx-card') ? box.querySelector('.vfx-card-title').textContent : box.querySelector('input[id]').id));
-        expect(advanced).toEqual(['VectFox_agentic_max_queries', 'VectFox_agentic_chat_depth', 'VectFox_agentic_max_tokens', 'Timeouts']);
+        expect(advanced).toEqual(['VectFox_agentic_seats', 'VectFox_agentic_max_queries', 'VectFox_agentic_chat_depth', 'VectFox_agentic_max_tokens', 'Timeouts']);
     });
 
     it('draws only GUI-DNA classes, with the old value readouts gone', () => {

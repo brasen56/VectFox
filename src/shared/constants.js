@@ -88,6 +88,14 @@ export const AGENTIC_MAX_TOKENS_MIN = 256;
 export const AGENTIC_MAX_TOKENS_MAX = 32000;
 
 /**
+ * Events Agent Mode's planner may add to a reply, beside the normal search's: the default and the AgentMode page
+ * slider's range (resolveAgenticSeats in src/features/eventbase/planner-seats-core.js).
+ */
+export const AGENTIC_SEATS_DEFAULT = 5;
+export const AGENTIC_SEATS_MIN = 1;
+export const AGENTIC_SEATS_MAX = 16;
+
+/**
  * Output-token cap for each StoryArc call on the link model (links, the router, the thread pick and the block cut),
  * and the Max tokens slider's range on the StoryArc page. A thinking model's reasoning counts against it, so a model
  * that thinks long, as DeepSeek can, needs more than the default to reach its JSON reply (GitHub issue #38).

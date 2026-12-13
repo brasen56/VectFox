@@ -23,7 +23,7 @@ import {
 import { resetBackendHealth } from '../vector-backend/index.js';
 import { isVectFoxEnabled } from '../../shared/feature-gate.js';
 import {
-    describeStoryLinkPass, hideStoryArcPage, linkEstimateText, linkParallelCallsOf, linkPassChoices, openContentVectorizer, readStoryLinkCoverage, runStoryLinkPass,
+    describeStoryLinkPass, hideStoryArcPage, linkEstimateText, linkParallelCallsOf, linkPassChoices, openContentVectorizer, readStoryLinkCoverage, resolveAgenticSeats, runStoryLinkPass,
     showNoCollectionInUse, showStoryArcPage, storyArcPageMarkup, storyLinkPill, storyLinkStatusMarkup, wireStoryArcPage,
 } from '../eventbase/index.js';
 import { getHealthPillHtml, refreshHealthPill } from '../diagnostics/index.js';
@@ -874,6 +874,7 @@ function bindSettingsEvents(settings, callbacks) {
         .forEach(sel => $(sel).on('click', () => clearKeyBox(VLLM_KEY_BOX)));
 
     bindNumberSetting(settings, { id: 'VectFox_agentic_chat_depth', key: 'agentic_retrieval_chat_depth', initial: settings.agentic_retrieval_chat_depth ?? 3, isInteger: true });
+    bindNumberSetting(settings, { id: 'VectFox_agentic_seats', key: 'agentic_retrieval_seats', initial: resolveAgenticSeats(settings), isInteger: true });
     bindNumberSetting(settings, { id: 'VectFox_agentic_max_queries', key: 'agentic_retrieval_max_queries', initial: settings.agentic_retrieval_max_queries ?? 6, isInteger: true });
 
     // The two timeouts and the token cap clamp through the same resolvers the retrieval

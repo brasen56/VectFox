@@ -195,9 +195,9 @@ Entity-Lore 在 StoryArc mode 和 LoreBase 都開啟時運作。詳細內容在 
 
 ### Agent Mode
 
-一般的搜尋只能找你字面上打的東西。Agent Mode 加了一個小的規劃模型，它會讀你最近的聊天，再從其他角度多寫幾個搜尋，像是事情是怎麼開始的，或當時還有誰在場。這些搜尋最多會補上 5 個一般搜尋漏掉的事件。
+一般的搜尋只能找你字面上打的東西。Agent Mode 加了一個小的規劃模型，它會讀你最近的聊天，再從其他角度多寫幾個搜尋，像是事情是怎麼開始的，或當時還有誰在場。這些搜尋最多會補上 5 個一般搜尋漏掉的事件，這個數字可以調高。
 
-它需要 Qdrant，而且 StoryArc mode 開著的時候它不會執行，因為 StoryArc 做這件事做得更好。詳細內容在 [The search](Doc/features/search.md#agent-mode)。請注意，如果你用 StoryArc，就**不需要**開 Agent Mode。StoryArc 是 Agent Mode 的進階版。
+它需要 Qdrant。StoryArc mode 開著的時候，它只會執行到聊天的連結建好為止，因為有了連結之後，StoryArc 做這件事做得更好。詳細內容在 [The search](Doc/features/search.md#agent-mode)。請注意，如果你用 StoryArc，就**不需要**開 Agent Mode。StoryArc 是 Agent Mode 的進階版。
 
 ### 真正的多語言支援
 

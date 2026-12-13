@@ -8,7 +8,8 @@
  *   - stored links are walked once a chat has them,
  *   - a thread question asks the link model which threads to add, by label, and survives its failure,
  *   - a long block is cut by the link model with a prompt for its shape, and survives its failure,
- *   - ordinary turns, router failures, a failed listing and empty recipes keep the pre-search, and no planner runs,
+ *   - ordinary turns, router failures, a failed listing and empty recipes keep the pre-search,
+ *   - with Agent Mode on too, its planner adds to those turns until the chat has its links, and is not asked after,
  *   - a router that fails, or answers with no shape it knows, is a failed search the turn reports with the yellow toast,
  *     as Agent Mode's planner is, while a wrong model keeps its sticky popup instead,
  *   - every StoryArc call and read is a step of the turn's timed run, which cancels them when it ends,
@@ -58,6 +59,7 @@ vi.mock('../src/features/llm-provider/index.js', async () => {
         llmConnectionLabel: connection => `${connection.provider} (${connection.model})`,
         LLM_CALL_FEATURES: (await vi.importActual('../src/features/llm-provider/llm-call-report.js')).LLM_CALL_FEATURES,
         resolveModelParameterStyle: () => ({ sendTemperature: true, reasoningEffort: 'none' }),
+        resolveInheritedConnection: (await import('../src/features/llm-provider/inherited-connection.js')).resolveInheritedConnection,
         resolveConnectionProfileId: (await import('../src/features/llm-provider/connection-profile-core.js')).resolveConnectionProfileId,
         resolveLlmConnection: connection.resolveLlmConnection,
         shownVllmUrl: connection.shownVllmUrl,
@@ -92,6 +94,7 @@ vi.mock('../src/features/eventbase/prompts-i18n.js', () => ({
     getAgenticPlannerPrompt: () => 'planner prompt',
     getEventBaseExtractionPrompt: () => '',
 }));
+vi.mock('../src/features/eventbase/story-language.js', () => ({ readStoryLanguage: () => ({ promptMode: 'latin' }) }));
 const notifySetupIncompleteMock = vi.fn();
 const notifyInvalidModelMock = vi.fn();
 vi.mock('../src/shared/model-config-notifier.js', () => ({
@@ -902,12 +905,89 @@ describe('retrieveEventsForTurn with StoryArc mode', () => {
         });
     });
 
-    it('runs no planner with Agent Mode on as well', async () => {
-        llmReplies({ shape: 'scene', subject: '' });
-        const result = await callAgent({ ...storyArcOn, agentic_retrieval_enabled: true, agent_provider: 'openrouter', agent_model: 'agent-model' });
-        expect(result.events).toBe(preSearch.events);
-        expect(result.debug.agenticMode).toBeUndefined();
-        expect(postChatCompletionMock).toHaveBeenCalledTimes(1);
+    describe('with Agent Mode on too', () => {
+        const bothOn = { ...storyArcOn, agentic_retrieval_enabled: true, agent_provider: 'openrouter', agent_model: 'agent-model' };
+        const callBoth = (settings = bothOn) => retrieveEventsForTurn({ ...baseParams, liveCollectionIds: [COLLECTION], settings });
+        const plannerCalls = () => postChatCompletionMock.mock.calls.filter(([call]) => call.messages[0].content === 'planner prompt');
+        const linked = [100, 200, 300].map((start, i, all) => event(start, `step ${start}`, { story_links: i ? [{ event_id: `id${all[i - 1]}`, type: 'continues', thread: 't' }] : [] }));
+        /** The router's and the planner's replies, whichever asks first; an Error fails that call. */
+        const replies = ({ router = { shape: 'scene', subject: '' }, planner = { queries: ['the planned search'] } } = {}) => postChatCompletionMock.mockImplementation(async (call) => {
+            const reply = call.messages[0].content === 'planner prompt' ? planner : router;
+            if (reply instanceof Error) throw reply;
+            return { content: JSON.stringify(reply), usage: {} };
+        });
+        /** The recipe's search finds an event of its own, and the planned search another. */
+        beforeEach(() => queryCollectionMock.mockImplementation(async (collection, queryText) => {
+            const hit = queryText === 'the planned search' ? event(50, 'planned hit') : event(200, 'recipe hit');
+            return { hashes: [hit.source_window_start], metadata: [hit] };
+        }));
+
+        it('adds the planner\'s events to an ordinary turn of a chat with too few links', async () => {
+            replies();
+            const result = await callBoth();
+            expect(starts(result.events)).toEqual([9, 50]);
+            expect(result.storyArcShape).toBeUndefined();
+            expect(result.debug.storyArc.ruleName).toBe('links-not-generated');
+            expect(result.debug.planner.state).toBe('ran');
+        });
+
+        it('asks no planner once the chat has its links, whatever the turn', async () => {
+            listReturns(linked);
+            queryReturns([linked[2]]);
+            replies();
+            const ordinary = await callBoth();
+            expect(starts(ordinary.events)).toEqual([100, 200, 300]);
+            expect(ordinary.debug).toMatchObject({ searchPath: 'story-arc-block', planner: { state: 'left-to-story-arc' }, eventFates: [] });
+            replies({ router: new Error('router down') });
+            const kept = await callBoth();
+            expect(kept.events).toBe(preSearch.events);
+            expect(kept.debug.planner.state).toBe('left-to-story-arc');
+            expect(plannerCalls()).toHaveLength(0);
+        });
+
+        it('adds the planner\'s events when the router fails, the listing fails or no link model is set', async () => {
+            replies({ router: new Error('router down') });
+            const routerDown = await callBoth();
+            expect(starts(routerDown.events)).toEqual([9, 50]);
+            expect(routerDown.debug.failedSearchCount).toBe(1);
+            listChunksMock.mockRejectedValueOnce(new Error('list failed'));
+            replies();
+            expect(starts((await callBoth()).events)).toEqual([9, 50]);
+            expect(starts((await callBoth({ ...bothOn, story_arc_link_model: '' })).events)).toEqual([9, 50]);
+        });
+
+        it('answers a question about the past from its recipe alone, without waiting for the planner', async () => {
+            let finishPlan;
+            postChatCompletionMock.mockImplementation(call => (call.messages[0].content === 'planner prompt'
+                ? new Promise((resolve) => { finishPlan = () => resolve({ content: '{"queries":["the planned search"]}', usage: {} }); })
+                : Promise.resolve({ content: '{"shape":"chain","subject":"Nora"}', usage: {} })));
+            const result = await callBoth();
+            expect(starts(result.events)).toEqual([200]);
+            expect(result.storyArcShape).toBe('chain');
+            finishPlan?.();
+        });
+
+        it('keeps the pre-search when the planner fails, and the turn reports it', async () => {
+            replies({ planner: new Error('planner down') });
+            const result = await callBoth();
+            expect(result.events).toBe(preSearch.events);
+            expect(result.debug).toMatchObject({ failedSearchCount: 1, searchFailureMessage: expect.stringContaining('planner down'), planner: { state: 'failed' } });
+        });
+
+        it('lets the run\'s end cancel a planner the turn never read, leaving no rejection unhandled', async () => {
+            const run = searchRun();
+            let plannerSignal;
+            postChatCompletionMock.mockImplementation(call => (call.messages[0].content === 'planner prompt'
+                ? new Promise((_, reject) => {
+                    plannerSignal = call.abortSignal ?? call.signal;
+                    plannerSignal?.addEventListener('abort', () => reject(plannerSignal.reason));
+                })
+                : Promise.resolve({ content: '{"shape":"chain","subject":"Nora"}', usage: {} })));
+            await retrieveEventsForTurn({ ...baseParams, liveCollectionIds: [COLLECTION], settings: bothOn, run });
+            run.end();
+            await new Promise(resolve => setTimeout(resolve, 0));
+            expect(logWarnMock.mock.calls.flat().join(' ')).not.toContain('The planned searches failed');
+        });
     });
 
     it('routes a current-state question to its recipe, which keeps the pre-search until the chat has links', async () => {

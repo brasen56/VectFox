@@ -3,8 +3,8 @@
  * VectFox QUERY TESTER
  * ============================================================================
  * Dry-runs EventBase's retrieval against a test message, with the current settings and locked collections (Agent Mode
- * and StoryArc included), and returns what it would inject. Nothing reaches the prompt. Diagnostics' Query Tester page
- * shows the result (diagnostics-dialog.js).
+ * and StoryArc included), and returns what it would inject and what became of every event it found. Nothing reaches the
+ * prompt. Diagnostics' Query Tester page shows the result (diagnostics-dialog.js).
  *
  * @author Kritblade
  * ============================================================================
@@ -12,14 +12,15 @@
 
 /**
  * @param {string} testMessage
- * @returns {Promise<{eventBase: object|null, eventBaseThreshold: number}>}
+ * @returns {Promise<{eventBase: object|null, eventBaseThreshold: number, report: {pathText: string, plannerLines: string[], cutLines: string[]}}>}
+ *   report is describeSearchReport's, in the user's words
  */
 export async function runQueryTest(testMessage) {
     // Loaded on the first test, so the retrieval feature stays out of the dialog's own load.
     const [
         { extension_settings },
         { chatMessages },
-        { previewEventBaseRetrieval },
+        { describeSearchReport, previewEventBaseRetrieval },
     ] = await Promise.all([
         import('../../sillytavern/settings.js'),
         import('../../shared/chat-messages.js'),
@@ -27,5 +28,5 @@ export async function runQueryTest(testMessage) {
     ]);
     const settings = extension_settings.vectfox;
     const eventBase = await previewEventBaseRetrieval({ chat: chatMessages(), searchText: testMessage, settings, testMessage });
-    return { eventBase, eventBaseThreshold: Number(settings.eventbase_score_threshold) || 0 };
+    return { eventBase, eventBaseThreshold: Number(settings.eventbase_score_threshold) || 0, report: describeSearchReport(eventBase?.searchReport) };
 }

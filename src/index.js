@@ -48,6 +48,7 @@ import {
     AGENTIC_PLANNER_TIMEOUT_DEFAULT_MS,
     AGENTIC_QUERY_TIMEOUT_DEFAULT_MS,
     AGENTIC_MAX_TOKENS_DEFAULT,
+    AGENTIC_SEATS_DEFAULT,
     STORY_ARC_MAX_TOKENS_DEFAULT,
 } from './shared/constants.js';
 import { setMessageSource } from './shared/chat-messages.js';
@@ -404,7 +405,7 @@ const defaultSettings = {
     // hits add seats beside the pre-search's, which keeps all its own. Does not run
     // under StoryArc mode. A3 (Qdrant) only.
     agentic_retrieval_enabled: false,                  // Master toggle (default OFF)
-    story_arc_mode_enabled: false,                     // StoryArc mode: routes questions about the story's past to time-ordered searches. AgentMode's planner does not run under it
+    story_arc_mode_enabled: false,                     // StoryArc mode: routes questions about the story's past to time-ordered searches. With it on, AgentMode's planner runs only until the chat has its links
     story_arc_link_provider: CONNECTION_PROFILE_PROVIDER, // StoryArc's own model, a profile none chosen on a new install: a link needs a model that thinks,
     story_arc_link_model: 'openai/gpt-6-luna',         // which AgentMode's planner does not
     story_arc_link_connection_profile_id: '',          // read only while story_arc_link_provider is 'connection_profile'
@@ -421,6 +422,7 @@ const defaultSettings = {
     agent_vllm_url: '',                    // read only while agent_provider is 'vllm' ('' → chat_vllm_url); StoryArc's link model on vLLM reads it first too
     agentic_retrieval_chat_depth: 3,                   // # of past chat turns sent to planner (slider 1-10)
     agentic_retrieval_max_queries: 6,                  // Hard ceiling on planner output (slider 1-6)
+    agentic_retrieval_seats: AGENTIC_SEATS_DEFAULT,    // Events the planner's searches may add beside the normal search's (slider 1-16)
     // Both timeouts run INSIDE the EventBase retrieval bound and are ADDED to it
     // (src/shared/retrieval-budget.js), so raising either really does buy the planner
     // more time instead of being silently capped by the outer budget.

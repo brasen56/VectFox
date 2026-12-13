@@ -168,10 +168,11 @@ export function resolveStoryArcMaxTokens(settings) {
  * parallel, so it costs one Search timeout regardless of how many queries the
  * planner emitted.
  *
- * StoryArc mode replaces the planner. Its router runs alongside the pre-search and
- * can outlast it, and its thread pick and block cut run after the recipe's
- * searches, so each costs one planner timeout, and those searches one per-query
- * timeout.
+ * StoryArc mode's router runs alongside the pre-search and can outlast it, and its
+ * thread pick and block cut run after the recipe's searches, so each costs one
+ * planner timeout, and those searches one per-query timeout. With Agent Mode on too,
+ * the planner can wait for the listing a recipe reads (one per-query timeout) before
+ * its own call and fanout, so the longer of the two ways is added.
  *
  * Returns 0 unless one of them can actually run — the same gate as
  * retrieveEventsForTurn(). A user who leaves the timeouts cranked up but turns
@@ -182,9 +183,11 @@ export function resolveStoryArcMaxTokens(settings) {
  */
 export function retrievalModeExtraBudgetMs(settings) {
     if (settings?.vector_backend !== 'qdrant') return 0;
-    if (settings.story_arc_mode_enabled) return 3 * resolveAgenticPlannerTimeoutMs(settings) + resolveAgenticQueryTimeoutMs(settings);
-    if (settings.agentic_retrieval_enabled) return resolveAgenticPlannerTimeoutMs(settings) + resolveAgenticQueryTimeoutMs(settings);
-    return 0;
+    const plannerTimeoutMs = resolveAgenticPlannerTimeoutMs(settings);
+    const queryTimeoutMs = resolveAgenticQueryTimeoutMs(settings);
+    const plannedSearchMs = settings.agentic_retrieval_enabled ? plannerTimeoutMs + queryTimeoutMs : 0;
+    if (!settings.story_arc_mode_enabled) return plannedSearchMs;
+    return Math.max(3 * plannerTimeoutMs + queryTimeoutMs, plannedSearchMs ? queryTimeoutMs + plannedSearchMs : 0);
 }
 
 /**

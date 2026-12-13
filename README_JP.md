@@ -195,9 +195,9 @@ VectFox の **WorldInfo** ページの **Entity-Lore** タブにあります。*
 
 ### Agent Mode
 
-普通の検索は、文字通り入力したものしか探せません。Agent Mode は小さなプランナーモデルを追加します。最近のチャットを読んで、何がきっかけだったか、そのとき誰がいたかなど、別の角度から検索をいくつか書き足します。それで、普通の検索が見落としたイベントを最大 5 個追加します。
+普通の検索は、文字通り入力したものしか探せません。Agent Mode は小さなプランナーモデルを追加します。最近のチャットを読んで、何がきっかけだったか、そのとき誰がいたかなど、別の角度から検索をいくつか書き足します。それで、普通の検索が見落としたイベントを最大 5 個追加します。この数は増やせます。
 
-Qdrant が必要で、StoryArc mode がオンのあいだは動きません。その仕事は StoryArc のほうが上手だからです。詳しくは [The search](Doc/features/search.md#agent-mode) にあります。StoryArc を使っているなら、Agent Mode をオンにする必要は**ありません**。StoryArc は Agent Mode の上位版です。
+Qdrant が必要です。StoryArc mode がオンのときは、チャットのリンクができるまでのあいだだけ動きます。リンクができれば、その仕事は StoryArc のほうが上手だからです。詳しくは [The search](Doc/features/search.md#agent-mode) にあります。StoryArc を使っているなら、Agent Mode をオンにする必要は**ありません**。StoryArc は Agent Mode の上位版です。
 
 ### 本当の多言語対応
 

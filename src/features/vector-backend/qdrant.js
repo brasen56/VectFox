@@ -727,7 +727,7 @@ export class QdrantBackend extends VectorBackend {
     /**
      * Get a single chunk by hash
      */
-    async getChunk(collectionId, hash, settings) {
+    async getChunk(collectionId, hash, settings, { signal = null } = {}) {
         const target = qdrantTarget(collectionId, settings);
         const response = await fetch(`/api/plugins/similharity/chunks/${encodeURIComponent(hash)}?` + new URLSearchParams({
             backend: BACKEND_TYPE,
@@ -737,6 +737,7 @@ export class QdrantBackend extends VectorBackend {
             model: getModelFromSettings(settings),
         }), {
             headers: getRequestHeaders(),
+            signal,
         });
 
         if (!response.ok) {

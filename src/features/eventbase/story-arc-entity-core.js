@@ -143,6 +143,18 @@ function keptNameByName(merges) {
     return new Map([...Object.keys(merges).map(kept => [kept.toLowerCase(), kept]), ...keptNameByOtherName(merges)]);
 }
 
+/**
+ * A function that gives a name its entity's kept name, in any case, and any other name as it is: for comparing who two
+ * events name.
+ *
+ * @param {Record<string, string[]>} merges
+ * @returns {(name: string) => string}
+ */
+export function entityNameReader(merges) {
+    const keptNames = keptNameByName(merges);
+    return name => keptNames.get(String(name).trim().toLowerCase()) ?? name;
+}
+
 /** The marks an event's `sub_tags` put on a name as its tag writes it: none for a name it does not mark. */
 function marksOf(event, name) {
     const subTags = event.sub_tags;

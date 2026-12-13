@@ -73,7 +73,7 @@ Everything runs inside Qdrant, in 1 call:
 2. **The ranking, on the server.** Qdrant then scores those results with VectFox's 4 weights, in the same call: `w_cosine × RRF + w_importance × (importance / 10) + w_persist × (1 if should_persist) + w_recency × decay(source window → chat length)`. The 4 weights are on the **ChatHistory** page, and the list comes back sorted.
 3. **The filters, on the server.** The minimum importance, and the events already visible in the recent chat, are dropped inside Qdrant. They never leave the server.
 
-The browser only boosts exact phrases, removes near-duplicates, and merges the results of several collections. Native re-rank needs Qdrant 1.13 or newer.
+The browser only boosts exact phrases, removes near-duplicates, and merges the results of several collections. When 2 events have the same type and mostly the same cast, close together in the chat, only the better one is sent. Names you merged on StoryArc's **Entity** tab count as 1 person there. Native re-rank needs Qdrant 1.13 or newer.
 
 </details>
 
@@ -133,7 +133,7 @@ The normal search finds the payment itself, since the word "debt" matches. The p
 }
 ```
 
-The normal search keeps every event it found a seat for. The planner's searches add up to 5 more events from outside those, taking turns, so no single search fills them all. So the reply has what your own words reached, plus the older events they didn't.
+The normal search keeps every event it found a seat for. The planner's searches add up to 5 more events beside those, taking turns, so no single search fills them all. They can also bring back an event the normal search found but had no seat for. So the reply has what your own words reached, plus the older events they didn't.
 
 It costs about $0.0004 a turn on GPT-6 Luna as the planner, about 2 seconds of planning next to the normal search, and up to 5 more events in the prompt. If the planner fails, the reply just uses the normal search.
 
@@ -142,8 +142,9 @@ Is it worth it? On a 2,600-message test chat, on normal turns, a reply used 1 of
 Agent Mode is on its own **AgentMode** page, and it's off by default:
 
 - It needs Qdrant. On Standard it doesn't run at all, and a warning tells you to pick Qdrant or turn it off.
-- It doesn't run while StoryArc mode is on, since StoryArc answers questions about the past way better. [StoryArc](story-arc.md) explains why.
+- With StoryArc mode on, it only runs until the chat has its links, on the turns that get the normal search. Once the links are there, StoryArc does this job way better, and the planner isn't called. [StoryArc](story-arc.md) explains why.
 - Leave **Provider** on **Same as EventBase model**, and the planner uses your EventBase model's profile. Or pick a cheaper model just for it.
+- In the **Advanced** view, **Events added** sets the most events its searches may add, from 1 to 16, 5 by default. More help on a long chat, and make the prompt longer. If the prompt gets too long, lower this one before **Events per reply**, since that one also makes the normal search look at fewer events.
 - In the **Advanced** view, **Searches per reply** sets the most searches it may write, from 1 to 6, and **Chat turns read** how much of the chat it reads, from 1 to 10.
 - In the **Advanced** view, **Planner timeout** and **Search timeout** cap how long each part may take. A slow search is dropped, and the rest still count.
 - It writes its searches in the chat's language, names kept as they are.

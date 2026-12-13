@@ -10,6 +10,7 @@
  *     and a title merged into a name still counts for it,
  *   - the events an entity's row counts are the ones its count counted, for every row of every kind,
  *   - merging carries a source's own other names, and splitting undoes it,
+ *   - comparing who two events name reads every merged name, in any case, as its kept name,
  *   - a name's spellings that differ only in case are one name, in the list, the hidden names, a merge and the search,
  *   - a Chinese, Japanese, Thai, Lao, Khmer or Burmese name counts only where it stands as a word, so a merged 家 never rewrites or counts 家族,
  *   - a Latin-script name, accented or not, counts only as a whole word, so a merged Zoë never rewrites Zoëlla,
@@ -25,6 +26,7 @@ import {
     ENTITY_KINDS,
     buildEntityNameWriter,
     entityNamesInMessage,
+    entityNameReader,
     entityNamesLeftAlone,
     entitySearchText,
     eventsNamingEntity,
@@ -127,6 +129,14 @@ describe('buildEntityNameWriter', () => {
     it('still reads a one-syllable Korean name inside a word that looks like it with a particle', () => {
         // I too, a country, age: 나이 reads as 나 with the particle 이
         expect(buildEntityNameWriter({ Self: ['나'] })('나도 나라 나이')).toBe('Self도 나라 Self이');
+    });
+});
+
+describe('entityNameReader', () => {
+    it('gives each merged name, in any case, its kept name, and any other name as it is', () => {
+        const read = entityNameReader({ 'Nora Vale': ['Nora', 'The Captain'] });
+        expect(['nora', 'THE CAPTAIN', 'nora vale', ' Nora ', 'Norah'].map(read)).toEqual(['Nora Vale', 'Nora Vale', 'Nora Vale', 'Nora Vale', 'Norah']);
+        expect(entityNameReader({})('Nora')).toBe('Nora');
     });
 });
 

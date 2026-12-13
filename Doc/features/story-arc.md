@@ -108,7 +108,7 @@ It has 3 tabs: **Main** for the switch and the settings, **LinkGraph** to see yo
 
 ![The StoryArc mode card](../../image/story-arc.webp)
 
-- **Enable StoryArc mode**: the switch. It adds 1 small LLM call per message, on the link model, and needs Qdrant. While it's on, Agent Mode doesn't run. StoryArc answers questions about the past way better, and running both would only cost more.
+- **Enable StoryArc mode**: the switch. It adds 1 small LLM call per message, on the link model, and needs Qdrant. If Agent Mode is on too, its planner runs only until the chat has its links, on the turns that get the normal search. After that StoryArc answers way better, and running both would only cost more.
 - **Regenerate links**, and **Events at once**, above. The line under it says how many of this chat's events the link model has decided, and how many of them got links. Once every event is decided, the line turns green and the links are done, even if some events got no link. The **Database Browser** shows the same count under each chat's collection, and can export each chat's links to a file and import them back, so you never pay to link the same chat twice.
 - **Block size**, above.
 - **Max tokens**: the most each call on the link model may write, thinking included, from 1,000 to 32,000, 9,000 by default. Raise it when a thinking model runs out of tokens before its answer.

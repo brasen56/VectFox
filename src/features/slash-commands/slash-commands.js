@@ -92,7 +92,7 @@ export function registerSlashCommands() {
         name: 'vf-search',
         helpString: 'The text VectFox would inject from EventBase for the text given, searched as a reply searches: the '
             + 'collection in use, the re-rank, StoryArc and Agent Mode as set, with the model calls they make on a reply: '
-            + 'StoryArc\'s router, or with StoryArc off, Agent Mode\'s planner. With no text it searches with what a reply '
+            + 'StoryArc\'s router, and Agent Mode\'s planner until StoryArc has the chat\'s links. With no text it searches with what a reply '
             + 'would. Nothing found gives an empty text, and a search that fails stops the script. The text goes to the '
             + 'pipe, for /setvar or /setinput; return=object gives the events instead, as JSON.',
         returns: 'the text VectFox would inject, or the events as JSON with return=object',

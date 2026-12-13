@@ -21,6 +21,7 @@ import {
     setCollectionAutoSync,
 } from '../collections/index.js';
 import { buildEmbedText } from './eventbase-schema.js';
+import { eventPointHash } from './event-point-hash.js';
 import { findReplacedEvents, linksMovedToReplacements, mayHoldEarlierEvents, replacementIdsOf, windowSpanOf } from './eventbase-window-replacement-core.js';
 import { eventWindowsOf, everyWindowRead, isListingWithPayload, windowFingerprint, windowFingerprintsOf, windowsOnlyOnTheRecord } from './eventbase-window-record-core.js';
 import { isMessageKnown } from './eventbase-message-hash.js';
@@ -29,6 +30,8 @@ import { readErrorBody } from '../../shared/server-error-text.js';
 import { announceEventsRemoved } from './eventbase-announcements.js';
 import { writeStoredFields } from './eventbase-write-turns.js';
 import { saveHiddenEntityNames } from './story-arc-entities.js';
+
+export { eventPointHash };
 
 // ---------------------------------------------------------------------------
 // The pointer: how far EventBase has read a chat into one collection
@@ -1321,40 +1324,4 @@ export async function ensureEventBaseIndexes(settings) {
             );
         }
     }
-}
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/**
- * The point ID an event is stored under, from its event_id: two-seed djb2 packed into
- * a 53-bit-safe integer. An event read again and an event edited in the Chunk Visualizer keep it, so either replaces
- * the stored event in place. Qdrant accepts uint64 point IDs, but JS only
- * round-trips uint53 without loss, so the value stays at or below
- * MAX_SAFE_INTEGER (2^53 - 1) and survives JSON.stringify / parseInt on every
- * hop.
- *
- * Qdrant treats a same-ID upsert as an overwrite, so a collision silently
- * destroys one event. At 53 bits the expected first collision comes near 134M
- * points (2^27), against ~93k for a 32-bit hash. Two checks surface any loss:
- * the per-batch uniqueness assertion in insertEvents() and the end-of-run count
- * check in runEventBaseIngestion (eventbase-workflow.js).
- *
- * @param {string} id
- * @returns {number}
- */
-export function eventPointHash(id) {
-    let h1 = 5381;
-    let h2 = 0xABCDEF;
-    for (let i = 0; i < id.length; i++) {
-        const c = id.charCodeAt(i);
-        h1 = ((h1 << 5) + h1) ^ c;
-        h2 = ((h2 << 5) + h2) ^ c ^ (c << 16);
-        h1 >>>= 0;
-        h2 >>>= 0;
-    }
-    // Pack: high 21 bits of h2 + low 32 bits of h1 = 53 bits total.
-    // (2^21 - 1) << 32 + (2^32 - 1) = 2^53 - 1 = Number.MAX_SAFE_INTEGER.
-    return (h2 >>> 11) * 4294967296 + h1;
 }

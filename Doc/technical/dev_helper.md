@@ -350,7 +350,7 @@ This is about the keyword side only. Dense search was always language-neutral, a
 
 Agent Mode is a small planner model that runs beside EventBase's normal search. It reads the recent chat, not the normal search's hits, and writes up to 6 more searches from other angles, which run at once against Qdrant.
 
-It only ever adds. The normal search keeps every seat it won, and the planner's searches add up to 5 events from outside its results. It needs Qdrant, and it doesn't run in StoryArc mode, whose router, thread pick and block cut use the link model instead. [The search](../features/search.md#agent-mode) is the user's side.
+It only ever adds. The normal search keeps every seat it won, and the planner's searches add up to `agentic_retrieval_seats` more events, 5 by default, one the normal search found and cut included. It needs Qdrant. In StoryArc mode, whose router, thread pick and block cut use the link model instead, it runs only until the chat has usable links. [The search](../features/search.md#agent-mode) is the user's side.
 
 <details>
 <summary>The files and the flow</summary>
@@ -359,13 +359,16 @@ It only ever adds. The normal search keeps every seat it won, and the planner's 
 | --- | --- |
 | [prompts-i18n.js](../../src/features/eventbase/prompts-i18n.js) | The planner's system prompt per language mode (`_PLANNER_PROMPTS`, read through `getAgenticPlannerPrompt(mode)`), and its user message (`buildPlannerUserMessage`: the recent chat and the current message) |
 | [agentic-retrieval.js](../../src/features/eventbase/agentic-retrieval.js) | `retrieveEventsForTurn(params)`, the search's 1 entry point, which picks a turn's path: StoryArc mode, Agent Mode or the plain search. Runs the planner beside the normal search and sends out its searches. `_resolveAgenticLLMConfig()` takes what the planner inherits from the `chat_*` fields |
-| [planner-seats-core.js](../../src/features/eventbase/planner-seats-core.js) | `seatPlannerHits`, the pure rule for the seats the planner's searches add |
+| [planner-seats-core.js](../../src/features/eventbase/planner-seats-core.js) | `seatPlannerHits`, the pure rule for the seats the planner's searches add, and `resolveAgenticSeats`, how many |
+| [event-copies.js](../../src/features/eventbase/event-copies.js) | `replaceEventCopies`, which puts the event a marked copy repeats in the copy's place, for the normal search and the planner's hits alike. Its pure rules are in [event-copies-core.js](../../src/features/eventbase/event-copies-core.js) |
+| [search-report-core.js](../../src/features/eventbase/search-report-core.js) | What became of each event the searches found, and the lines the Query Tester shows from it |
 | [eventbase-workflow.js](../../src/features/eventbase/eventbase-workflow.js) | Calls `retrieveEventsForTurn` on every turn |
-| [agentmode-page-markup.js](../../src/features/settings-panel/agentmode-page-markup.js) | The AgentMode page's cards: Agent Mode (the switch, searches per reply, chat turns read), Planner model (provider and model inheritance, URL, keys, token cap) and Timeouts. [settings-panel.js](../../src/features/settings-panel/settings-panel.js) wires them |
+| [agentmode-page-markup.js](../../src/features/settings-panel/agentmode-page-markup.js) | The AgentMode page's cards: Agent Mode (the switch, events added, searches per reply, chat turns read), Planner model (provider and model inheritance, URL, keys, token cap) and Timeouts. [settings-panel.js](../../src/features/settings-panel/settings-panel.js) wires them |
 
 ```
 retrieveEventsForTurn(params)
- ├─ StoryArc mode on > router, recipe, or the plain search. No planner
+ ├─ StoryArc mode on > router, recipe, or the plain search. With Agent Mode on too, the planner waits for
+ │    the recipe's listing: usable links there > no planner, else its seats join the plain search's turns
  ├─ Agent Mode off, or not Qdrant > the plain search
  └─ _retrieveWithPlanner(params)
       ├─ retrieveEvents(params)                     (the normal search, as it is)
@@ -373,10 +376,12 @@ retrieveEventsForTurn(params)
       │    LLM input: the last N turns and the current user message
       │    LLM output: { queries: string[], rationale: string }
       │    per planner query: its embedding, then searchEventCollection per collection
-      └─ seatPlannerHits(...)                       (up to 5 events from outside the normal search's pool)
+      └─ _withPlannedSeats(...)                     (copies swapped, then seatPlannerHits: up to agentic_retrieval_seats events)
 ```
 
-The result is the normal search's events, then the added ones, with no second ranking. An added event passes the same minimum importance, context filter and duplicate rule as the normal search's.
+The result is the normal search's events, then the added ones, with no second ranking. An added event passes the same minimum importance, context filter and duplicate rule as the normal search's. That rule compares casts by the names merged on StoryArc's Entity tab.
+
+**Copies:** an event whose stored `continuity` is `{ v: 1, duplicate_of: { event_id, status: 'active' } }` repeats another one. VectFox reads that mark and never writes it, so only a collection another build marked has any. The event it repeats takes its place and its scores. If the search didn't find that event, it's read by its point ID (`eventPointHash(event_id)`) as 1 step of the run, 2 seconds at most. When it's gone, filtered out or the read fails, the copy stays. Archives aren't read.
 
 The planner's call, each query's embedding and each of its searches are steps of the EventBase search's timed run (see The read side's own limit, under Embedding calls that don't get stuck): the planner's call keeps its own limit, `agentic_retrieval_timeout_ms`, and a query's embedding and searches share one `agentic_retrieval_query_timeout_ms` between them, as the run's budget holds 1 search timeout for them. Each failure continues, and the run's end cancels them all. The wait for the generation rate limit runs before the planner's step, so it ends with the run but isn't a step.
 
@@ -395,13 +400,14 @@ agent_model                              ''          // '' is chat_model, whiche
 agent_vllm_url                           ''          // read only while agent_provider is 'vllm' ('' is chat_vllm_url)
 agentic_retrieval_chat_depth             3           // past chat turns sent to the planner (slider 1 to 10)
 agentic_retrieval_max_queries            6           // the most searches the planner writes (slider 1 to 6)
+agentic_retrieval_seats                  5           // events its searches may add beside the normal search's (slider 1 to 16)
 agentic_retrieval_timeout_ms             30000       // the planner's LLM call
 agentic_retrieval_query_timeout_ms       10000       // each search, its embedding and searches together; a straggler is cancelled and dropped
 agentic_retrieval_max_tokens             2000        // the planner's output token cap
 ```
 
 - **Keys are SillyTavern's own secrets.** Manual OpenRouter and vLLM send the active key of `SECRET_KEYS.OPENROUTER`, or of `CUSTOM` or `VLLM` for vLLM, and a connection profile sends the key it names, which SillyTavern adds on its server ([connection-profiles.js](../../src/sillytavern/connection-profiles.js)). VectFox has no key settings.
-- Both timeouts run inside the EventBase search's bound and are added to it.
+- Both timeouts run inside the EventBase search's bound and are added to it. With StoryArc mode on too, the bound takes the longer of StoryArc's own steps and the planner's, a listing first (`retrievalModeExtraBudgetMs`).
 - **Inheritance is 1 rule,** `resolveInheritedConnection` in [inherited-connection.js](../../src/features/llm-provider/inherited-connection.js), and Agent Mode is the one model that inherits. Same as EventBase model takes the EventBase model's provider and Base URL, or its profile. A blank model takes its model on any provider. The page's own Base URL counts only while the page picks vLLM itself. While the EventBase model runs on a profile, its hidden Model and Base URL are never read, so a blank box fails with a reason. `_resolveAgenticLLMConfig(settings)` is its 1 caller for the planner.
 - Each LLM model's Profile dropdown, Jev's included, opens on **Disabled**, which can be picked and stores an empty profile ID: the state with no profile chosen, which each model's check already refuses (`profileSelectOptions` with `pickableEmptyText` in [connection-rows-core.js](../../src/features/settings-panel/connection-rows-core.js)). Embedding's opens on **Choose a profile**, which can't be picked.
 
@@ -432,6 +438,7 @@ Every failure falls back to the normal search:
 | --- | --- |
 | `agentic_retrieval_enabled = false` | No planner, the same as the plain search |
 | `vector_backend !== 'qdrant'` | No planner and no log line. A sticky warning titled `VectFox — Agent Mode not running` says it needs Qdrant, once a page load (`notifySetupIncomplete`), and the plain search runs |
+| StoryArc mode is on and the chat has usable links | The planner isn't asked, whatever the turn |
 | No model, OpenRouter key or vLLM URL (a vLLM key is optional), an unknown provider, or a profile it can't use | Skipped, warning `mode=SKIPPED reason=<the problem>`: `missing_model`, `missing_openrouter_api_key`, `missing_vllm_url`, `unknown_provider_<name>`, or the profile's problem in a sentence. The same sticky warning says what to fix |
 | The planner's LLM call throws, times out or answers bad JSON | A warning, and the normal search alone |
 | The planner gives 0 valid searches, after `_validateAndTrimQueries` | Logged, and the normal search alone |
@@ -442,7 +449,9 @@ Every failure falls back to the normal search:
 
 **The rule:** Agent Mode must NEVER give a worse result than the plain search. `retrieveEventsForTurn` is built so that on any failure it gives the events `retrieveEvents` would have. Its `debug` object then gains `failedSearchCount` and `searchFailureMessage`, and the turn shows the toast that its memory search failed. An invalid model shows the sticky invalid-model popup instead.
 
-When it runs, the `debug` object it gives back gains these, for benchmarks and diagnostics:
+Every search's `debug` has `eventFates`: `{ event, outcome, other }` for each event found, its outcome one of `EVENT_OUTCOME` in `search-report-core.js`. With Agent Mode on it also has `planner: { state, searches }`, and `searchPath` names the path that answered when it wasn't the normal search alone. `searchReportOf(debug)` gathers the 3 for the Query Tester. They stay inside VectFox: the public API and the slash commands don't give them.
+
+When the planner runs, `debug` also gains these, for benchmarks and diagnostics:
 
 ```js
 {

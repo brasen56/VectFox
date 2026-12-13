@@ -15,6 +15,7 @@ import {
     grid,
     iconButton,
     notice,
+    recordCard,
     resultList,
     select,
     selectOption,
@@ -212,22 +213,36 @@ function queryPage() {
     return diagnosticsPage('query', message + `<div ${part('query-results')}></div>`);
 }
 
+/** One list of the search's report, with its count, that the wiring folds until opened; '' when it is empty. */
+function reportList({ icon, text, lines }) {
+    if (!lines.length) return '';
+    return recordCard({
+        icon, text, isCollapsible: true, data: { 'diag-report-list': '' },
+        pills: [statusPill({ name: String(lines.length) })],
+        body: resultList({ lines: lines.map(line => ({ name: line })) }),
+    });
+}
+
 /**
- * What EventBase's retrieval would inject, or why it has nothing.
+ * What EventBase's retrieval would inject, or why it has nothing, with what its search did: which searches answered,
+ * Agent Mode's searches, and each event found and not sent.
  *
  * @param {{count: string, text: string, reason: string}} outcome - queryOutcome's
  * @param {{storyArc?: object}} eventBase - The EventBase result, for its StoryArc rule
+ * @param {{pathText: string, plannerLines: string[], cutLines: string[]}} report - describeSearchReport's
  * @returns {string}
  */
-export function queryResultsMarkup(outcome, eventBase) {
+export function queryResultsMarkup(outcome, eventBase, report) {
     const pill = statusPill({ name: outcome.count || 'Nothing found', status: outcome.count ? 'success' : 'neutral' });
-    const note = storyArcNote(eventBase?.storyArc);
-    const body = outcome.text
-        ? stack([
-            note ? `<p class="vfx-hint">${escapeHtml(note)}</p>` : '',
-            textarea({ id: QUERY_OUTPUT_ID, value: outcome.text, rows: 8, isCode: true, title: 'EventBase injection' }),
-        ])
-        : emptyState({ icon: 'fa-circle-info', text: outcome.reason });
+    const notes = [report.pathText, storyArcNote(eventBase?.storyArc)].filter(Boolean);
+    const body = stack([
+        ...notes.map(note => `<p class="vfx-hint">${escapeHtml(note)}</p>`),
+        outcome.text
+            ? textarea({ id: QUERY_OUTPUT_ID, value: outcome.text, rows: 8, isCode: true, title: 'EventBase injection' })
+            : emptyState({ icon: 'fa-circle-info', text: outcome.reason }),
+        reportList({ icon: 'fa-robot', text: 'Agent Mode\'s searches', lines: report.plannerLines }),
+        reportList({ icon: 'fa-eye-slash', text: 'Found but not sent', lines: report.cutLines }),
+    ]);
     return `<section class="vfx-card">${cardHeader({ icon: 'fa-timeline', title: 'EventBase', actions: pill, isCollapsible: false })}<div class="vfx-card-body">${body}</div></section>`;
 }
 

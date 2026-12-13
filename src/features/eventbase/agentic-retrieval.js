@@ -7,14 +7,16 @@
  * StoryArc mode adds a router alongside the pre-search. When the player asks
  * about the story's past, a recipe (story-arc-retrieval.js) answers with events in
  * time order. Any other turn keeps the pre-search, and a StoryArc turn reports the
- * Route rule that decided it in `debug.storyArc`. No planner runs under this mode.
- * The router, the recipe's reads, the thread pick and the block cut are steps of the
- * turn's timed run (src/shared/timed-run.js), whose end cancels them.
+ * Route rule that decided it in `debug.storyArc`. With Agent Mode on too, its planner
+ * adds to the turns that keep the pre-search until the chat has its links; from then
+ * on StoryArc answers ordinary turns itself, and no planner is paid for. The router,
+ * the recipe's reads, the thread pick and the block cut are steps of the turn's timed
+ * run (src/shared/timed-run.js), whose end cancels them.
  *
  * Agent Mode, with StoryArc mode off, adds an LLM planner alongside the pre-search.
  * It reads recent chat and writes follow-up queries, which run in parallel. The
- * pre-search keeps every seat it won, and the queries add a few from outside its
- * results (planner-seats-core.js). The planner's call and each query's embedding and
+ * pre-search keeps every seat it won, and the queries add a few beside them
+ * (planner-seats-core.js). The planner's call and each query's embedding and
  * searches are steps of the turn's timed run (src/shared/timed-run.js), whose end
  * cancels them.
  *
@@ -26,11 +28,16 @@
 
 import { chatMessages } from '../../shared/chat-messages.js';
 import { isDuplicateEvent, removeEventsVisibleInContext, retrieveEvents } from './eventbase-retrieval.js';
-import { seatPlannerHits } from './planner-seats-core.js';
+import { replaceEventCopies } from './event-copies.js';
+import { resolveAgenticSeats, seatPlannerHits } from './planner-seats-core.js';
+import { EVENT_OUTCOME, PLANNER_STATE, SEARCH_PATH, plannerSearchReports, withPlannerFates } from './search-report-core.js';
+import { readEntityMerges } from './story-arc-entities.js';
+import { entityNameReader } from './story-arc-entity-core.js';
+import { measureStoryLinkCoverage } from './story-arc-links-core.js';
 import { searchEventCollection, vectorDatabaseOf } from './eventbase-search.js';
 import { getBackend, getQueryVector } from '../vector-backend/index.js';
 import { embeddingProviderLabel } from '../embedding/index.js';
-import { ON_STEP_FAILURE, STEP_KINDS, StepTimeLimitError } from '../../shared/timed-run.js';
+import { ON_STEP_FAILURE, RunEndedError, STEP_KINDS, StepTimeLimitError } from '../../shared/timed-run.js';
 import { buildPlannerUserMessage, getAgenticPlannerPrompt } from './prompts-i18n.js';
 import { readStoryLanguage } from './story-language.js';
 import { cleanText, stripReasoningBlocks, stripGameSystemBlocks } from '../text-cleaning/index.js';
@@ -107,7 +114,8 @@ export async function retrieveEventsForTurn(params) {
 /**
  * StoryArc mode: a question about the story's past is answered by its recipe, which
  * skips the rerank, and an ordinary turn by the chain block with no LLM call. A turn
- * whose block finds nothing, or the router fails, keeps the pre-search, and no planner runs.
+ * whose block finds nothing, or the router fails, keeps the pre-search, with the seats
+ * Agent Mode's planner adds when it is on and the chat has no links yet.
  * A router that fails, or answers with no shape it knows, counts as a failed memory
  * search, which the turn reports with the yellow toast, as Agent Mode's planner does.
  *
@@ -117,11 +125,14 @@ export async function retrieveEventsForTurn(params) {
 async function _retrieveWithStoryArc(params) {
     const { settings } = params;
     const linkConnection = resolveStoryLinkLlmConfig(settings);
+    const tStart = performance.now();
 
     // The router, the pre-search and what a recipe reads all start now, so any turn that takes a block
     // finds its reads done, or under way, when the router answers. The pre-search stays for the turns that keep it.
     const storyRoutingPromise = _routeStoryQuestion(params, linkConnection);
     const startedReads = linkConnection.ok ? startStoryRecipeReads(params) : null;
+    const planning = settings.agentic_retrieval_enabled ? _searchPlannedQueriesUntilLinked(params, startedReads) : null;
+    planning?.catch(_noteUnreadPlanFailure);
     const [preSearch, { route: storyRoute, failureMessage: routerFailureMessage }] = await Promise.all([retrieveEvents(params), storyRoutingPromise]);
     const storyArc = {
         ruleName: storyRoute?.isKnownShape ? STORY_ROUTE_RULE.ORDINARY_TURN : STORY_ROUTE_RULE.ROUTER_UNUSABLE,
@@ -153,16 +164,45 @@ async function _retrieveWithStoryArc(params) {
                 storyArcShape: isOrdinary ? storyRoute.shape : recalled.blockShape,
                 storyArcEntityNames: recalled.entityNames,
                 // The block replaces the pre-search's events, so only the recipe's own failed searches cost this turn memory.
-                debug: { ...preSearch.debug, storyArc, failedSearchCount: recalled.failedSearchCount, searchFailureMessage: recalled.searchFailureMessage, setupFailureMessage: recalled.setupFailureMessage },
+                debug: { ...preSearch.debug, storyArc, searchPath: SEARCH_PATH.STORY_ARC_BLOCK, eventFates: [], ...(planning ? { planner: { state: PLANNER_STATE.LEFT_TO_STORY_ARC } } : {}), failedSearchCount: recalled.failedSearchCount, searchFailureMessage: recalled.searchFailureMessage, setupFailureMessage: recalled.setupFailureMessage },
             };
         }
     } else {
         log.domain('story_arc', 'lifecycle', `[VectFox-StoryArc] rule=${storyArc.ruleName} shape=${storyArc.shape}`);
     }
 
-    const kept = { events: preSearch.events, debug: { ...preSearch.debug, storyArc } };
+    const searched = planning ? await _withPlannedSeats(preSearch, await planning, params, tStart) : preSearch;
+    const kept = { events: searched.events, debug: { ...searched.debug, storyArc } };
     // A router that failed cost the turn StoryArc's block, which the turn reports as it does Agent Mode's planner.
     return routerFailureMessage ? _withFailedSearch(kept, routerFailureMessage) : kept;
+}
+
+/** What a plan is when StoryArc's links answer the chat's turns, so no planner is asked. */
+const PLAN_LEFT_TO_STORY_ARC = Object.freeze({ isLeftToStoryArc: true });
+
+/**
+ * Agent Mode's planned searches under StoryArc mode, for a chat StoryArc cannot answer ordinary turns on yet. The
+ * listing a recipe reads says whether the chat has its links, so the planner waits for that read, which the turn pays
+ * for anyway. With no listing, as no link model is set or the read failed, every turn keeps the pre-search.
+ *
+ * @param {object} params - The retrieval params
+ * @param {ReturnType<typeof startStoryRecipeReads>} startedReads
+ * @returns {ReturnType<typeof _searchPlannedQueries>} or PLAN_LEFT_TO_STORY_ARC
+ */
+async function _searchPlannedQueriesUntilLinked(params, startedReads) {
+    const listedEvents = startedReads ? await startedReads.listing : [null];
+    if (!listedEvents.includes(null) && measureStoryLinkCoverage(listedEvents.flat()).hasUsableLinks) return PLAN_LEFT_TO_STORY_ARC;
+    return _searchPlannedQueries(params);
+}
+
+/**
+ * Notes how the planned searches ended on a turn a StoryArc block answered, which never reads them.
+ * @param {unknown} error
+ */
+function _noteUnreadPlanFailure(error) {
+    // EXPECTED: they throw only the end of the turn's run, which the run itself reports.
+    if (error instanceof RunEndedError) return;
+    log.warn('[VectFox-Agentic] The planned searches failed:', error);
 }
 
 /**
@@ -173,29 +213,60 @@ async function _retrieveWithStoryArc(params) {
  * @returns {Promise<{events: object[], debug: object}>}
  */
 async function _retrieveWithPlanner(params) {
-    const { settings, chatLength, skipContextDedup } = params;
-    const tAgentStart = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    const tStart = performance.now();
     const [preSearch, planned] = await Promise.all([retrieveEvents(params), _searchPlannedQueries(params)]);
-    if (!planned) {
-        return preSearch;
-    }
-    if (planned.failureMessage) {
-        return _withFailedSearch(preSearch, planned.failureMessage);
-    }
+    return _withPlannedSeats(preSearch, planned, params, tStart);
+}
+
+/**
+ * The pre-search's result with the seats the planner's searches add. A marked copy among their hits gives its place to
+ * the event it repeats first, as in the pre-search. With nothing planned, the events stay as they are, and a planner
+ * that failed is reported.
+ *
+ * @param {{events: object[], debug?: object}} preSearch
+ * @param {Awaited<ReturnType<typeof _searchPlannedQueries>>} planned - Or PLAN_LEFT_TO_STORY_ARC
+ * @param {object} params - The retrieval params
+ * @param {number} tStart - performance.now() when the turn's search started
+ * @returns {Promise<{events: object[], debug: object}>}
+ */
+async function _withPlannedSeats(preSearch, planned, params, tStart) {
+    const { settings, chatLength, skipContextDedup, run } = params;
+    const withPlannerState = state => ({ ...preSearch, debug: { ...preSearch.debug, planner: { state } } });
+    if (!planned) return withPlannerState(PLANNER_STATE.NOTHING_TO_ADD);
+    if (planned.isLeftToStoryArc) return withPlannerState(PLANNER_STATE.LEFT_TO_STORY_ARC);
+    if (planned.failureMessage) return _withFailedSearch(withPlannerState(PLANNER_STATE.FAILED), planned.failureMessage);
 
     const minImportance = settings.eventbase_retrieval_min_importance || 1;
+    const collectionKeys = params.liveCollectionIds ?? [];
     const seatedEvents = preSearch.events;
-    const addedEvents = seatPlannerHits({
-        hitLists: planned.hitLists,
-        poolEvents: preSearch.poolEvents,
-        seatedEvents,
-        canTakeSeat: event => (event.importance == null || event.importance >= minImportance)
-            && removeEventsVisibleInContext([event], { chatLength, settings, skipContextDedup }).length > 0,
-        isDuplicate: (candidate, seated) => isDuplicateEvent(candidate, seated, settings),
+    const searchedFates = preSearch.debug?.eventFates ?? [];
+    const refusalOf = (event) => {
+        if (event.importance != null && event.importance < minImportance) return EVENT_OUTCOME.BELOW_IMPORTANCE;
+        return removeEventsVisibleInContext([event], { chatLength, settings, skipContextDedup }).length > 0 ? '' : EVENT_OUTCOME.IN_CONTEXT;
+    };
+    const { events: hits, replaced } = await replaceEventCopies({
+        events: planned.searches.flatMap(search => search.hits),
+        knownEvents: searchedFates.map(fate => fate.event),
+        collectionKeys,
+        canTakeSeat: event => !refusalOf(event),
+        settings,
+        run,
     });
+    let nextHit = 0;
+    const searches = planned.searches.map(search => ({ ...search, hits: hits.slice(nextHit, nextHit += search.hits.length) }));
+    const hitLists = searches.map(search => search.hits);
+    const keptNameOf = entityNameReader(readEntityMerges(collectionKeys));
+    const { addedEvents, passedOver } = seatPlannerHits({
+        hitLists,
+        seatedEvents,
+        seatCount: resolveAgenticSeats(settings),
+        refusalOf,
+        isDuplicate: (candidate, seated) => isDuplicateEvent(candidate, seated, settings, keptNameOf),
+    });
+    const events = [...seatedEvents, ...addedEvents];
 
-    const hitCount = planned.hitLists.reduce((sum, hits) => sum + hits.length, 0);
-    const tTotalMs = Math.round(((typeof performance !== 'undefined' ? performance.now() : Date.now()) - tAgentStart));
+    const hitCount = hits.length;
+    const tTotalMs = Math.round(performance.now() - tStart);
     if (log.domainEnabled('agent')) {
         log.domain('agent', 'lifecycle', `[VectFox-Agentic] Final: ${seatedEvents.length} pre-search seats + ${addedEvents.length} added from ${hitCount} planner hits`);
         log.domain('agent', 'lifecycle', `[VectFox-Agentic] Total wall-clock: ${tTotalMs}ms (LLM=${planned.llmMs}ms, fanout=${planned.fanoutMs}ms)`);
@@ -203,9 +274,12 @@ async function _retrieveWithPlanner(params) {
 
     // Annotate debug so callers can detect agentic mode in diagnostics.
     return {
-        events: [...seatedEvents, ...addedEvents],
+        events,
         debug: {
             ...preSearch.debug,
+            searchPath: SEARCH_PATH.NORMAL_AND_PLANNER,
+            planner: { state: PLANNER_STATE.RAN, searches: plannerSearchReports(searches, events, addedEvents) },
+            eventFates: withPlannerFates({ fates: searchedFates, addedEvents, passedOver, hitLists, replaced }),
             agenticMode: true,
             agenticQueries: planned.queries,
             agenticRationale: planned.rationale,
@@ -250,7 +324,7 @@ const NO_PLANNED_HITS = Object.freeze({ hashes: [], metadata: [] });
  * the run ended, as the turn then sends no memory.
  *
  * @param {object} params - The retrieval params
- * @returns {Promise<{queries: string[], rationale: string|null, hitLists: object[][], llmMs: number, fanoutMs: number}|{failureMessage: string}|null>} one list of hits per query and collection
+ * @returns {Promise<{queries: string[], rationale: string|null, searches: {queryText: string, hits: object[]}[], llmMs: number, fanoutMs: number}|{failureMessage: string}|null>} one search per query and collection
  */
 async function _searchPlannedQueries(params) {
     const { settings, liveCollectionIds, keywordQuery, run } = params;
@@ -468,7 +542,7 @@ async function _searchPlannedQueries(params) {
     return {
         queries: validatedQueries,
         rationale: typeof plan?.rationale === 'string' ? plan.rationale : null,
-        hitLists: fanoutResults.map(result => result.hits),
+        searches: fanoutResults,
         llmMs: tLlmMs,
         fanoutMs: tFanoutMs,
     };

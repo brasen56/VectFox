@@ -227,6 +227,11 @@ describe('the Diagnostics dialog', () => {
         host.query = {
             eventBase: { injectionText: 'The harbor master keeps the ledger.', eventCount: 2, storyArc: { ruleName: 'last_time' } },
             eventBaseThreshold: 0,
+            report: {
+                pathText: 'Events sent: 1 from the normal search, 1 from Agent Mode\'s planner.',
+                plannerLines: ['who keeps it · 28 found, 1 added, closest event sent'],
+                cutLines: ['Ranked too low · battle · The <b>gate</b> falls', 'Ranked too low · battle · The bell rings'],
+            },
         };
         void openDiagnostics('query');
         click('query');
@@ -241,13 +246,23 @@ describe('the Diagnostics dialog', () => {
         expect(results.querySelector('textarea').value).toBe('The harbor master keeps the ledger.');
         expect(results.querySelector('textarea').readOnly).toBe(true);
         expect(results.textContent).not.toContain('Lorebook');
+        // What the search did: folded lists, each with its count, their lines as text.
+        expect(results.textContent).toContain('Events sent: 1 from the normal search');
+        const lists = [...results.querySelectorAll('[data-diag-report-list]')];
+        expect(lists.map(list => [list.querySelector('.vfx-record-name').textContent, list.querySelector('.vfx-pill').textContent, list.classList.contains('is-collapsed')]))
+            .toEqual([['Agent Mode\'s searches', '1', true], ['Found but not sent', '2', true]]);
+        expect(lists[1].textContent).toContain('The <b>gate</b> falls');
 
-        host.query = { eventBase: { lockedCollectionsCount: 1, archiveCollectionsCount: 1 }, eventBaseThreshold: 0.4 };
+        host.query = {
+            eventBase: { lockedCollectionsCount: 1, archiveCollectionsCount: 1 }, eventBaseThreshold: 0.4,
+            report: { pathText: '', plannerLines: [], cutLines: [] },
+        };
         click('query');
         await vi.waitFor(() => expect(part('query-results').textContent).toContain('Nothing found'));
         expect(part('query-results').textContent)
             .toContain('Searched 2 collection(s) and no event matched. Try a more specific message, or lower the Similarity threshold (Advanced view) on the ChatHistory page.');
         expect(part('query-results').querySelector('textarea')).toBeNull();
+        expect(part('query-results').querySelector('[data-diag-report-list]')).toBeNull();
     });
 });
 

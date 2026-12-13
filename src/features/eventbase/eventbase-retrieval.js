@@ -14,6 +14,7 @@
  *  3. Re-rank using weighted formula: cosine + importance + persist + recency
  *  4. Suppress near-duplicate events (same type + high character overlap)
  *  5. Return top-K events with debug metadata
+ * Before step 2, an event marked as a copy gives its place to the event it repeats (event-copies.js).
  * ============================================================================
  */
 
@@ -22,6 +23,10 @@ import { embeddingProviderLabel, searchPieces } from '../embedding/index.js';
 import { parseRegistryKey } from '../../shared/collection-ids.js';
 import { parseEmbedText } from './eventbase-schema.js';
 import { eventSearchSettings, eventSimilarityOf, keepRerankedEventsAtThreshold, searchEventCollection, vectorDatabaseOf } from './eventbase-search.js';
+import { replaceEventCopies } from './event-copies.js';
+import { searchedEventFates } from './search-report-core.js';
+import { readEntityMerges } from './story-arc-entities.js';
+import { entityNameReader } from './story-arc-entity-core.js';
 import { checkPluginAvailable } from '../../shared/similharity-plugin.js';
 import { isInvalidModelConfigError } from '../../shared/model-config-notifier.js';
 import { ON_STEP_FAILURE, STEP_KINDS } from '../../shared/timed-run.js';
@@ -43,15 +48,16 @@ const DEFAULT_WEIGHTS = {
 // ---------------------------------------------------------------------------
 
 /**
- * Compute overlap ratio between two string arrays (Jaccard index).
+ * Compute overlap ratio between two lists of names (Jaccard index), each read as its kept name.
  * @param {string[]} a
  * @param {string[]} b
+ * @param {(name: string) => string} keptNameOf
  * @returns {number} 0..1
  */
-function _characterOverlap(a, b) {
+function _characterOverlap(a, b, keptNameOf) {
     if (!a?.length || !b?.length) return 0;
-    const setA = new Set(a.map(s => s.toLowerCase()));
-    const setB = new Set(b.map(s => s.toLowerCase()));
+    const setA = new Set(a.map(s => keptNameOf(s).toLowerCase()));
+    const setB = new Set(b.map(s => keptNameOf(s).toLowerCase()));
     let intersection = 0;
     for (const v of setA) {
         if (setB.has(v)) intersection++;
@@ -382,7 +388,8 @@ function _duplicateWindowGap(settings) {
  * Whether a candidate repeats an event already accepted. All of these have to hold:
  *   (a) the same event_type, and
  *   (b) a character overlap (Jaccard) of 60% or more, which together catch the same cast
- *       and scene type that overlapping ingestion windows produce;
+ *       and scene type that overlapping ingestion windows produce. Names merged on
+ *       StoryArc's Entity tab count as one, so a short and a full name are the same person;
  *   (c) source windows closer than the gap, since the same cast and type far apart are two
  *       scenes. When either event has no source_window_end, the distance cannot be checked,
  *       so this counts as close;
@@ -395,11 +402,12 @@ function _duplicateWindowGap(settings) {
  * @param {object} candidate
  * @param {object} accepted
  * @param {object} settings
+ * @param {(name: string) => string} keptNameOf - From entityNameReader
  * @returns {boolean}
  */
-export function isDuplicateEvent(candidate, accepted, settings) {
+export function isDuplicateEvent(candidate, accepted, settings, keptNameOf) {
     if (accepted.event_type !== candidate.event_type) return false;
-    if (_characterOverlap(accepted.characters || [], candidate.characters || []) < 0.6) return false;
+    if (_characterOverlap(accepted.characters || [], candidate.characters || [], keptNameOf) < 0.6) return false;
 
     const acceptedEnd = accepted.source_window_end;
     const candidateEnd = candidate.source_window_end;
@@ -540,8 +548,8 @@ function _logRerankComparison(colId, queryText, native, js, nativeMs, jsMs, sett
  * @param {boolean}  [params.skipContextDedup] - When true, skip the dedup-depth step.
  *        Set when locked cross-chat: source_window_end values belong to a different conversation
  *        and cannot be compared to the current chat length.
- * @returns {Promise<{ events: object[], poolEvents: object[], debug: object }>} poolEvents is
- *        everything the live searches found, before any filter or trim
+ * @returns {Promise<{ events: object[], debug: object }>} debug.eventFates says what became of every event
+ *        the searches found (searchedEventFates)
  */
 /**
  * Stamp each event with its source conversation frame (collection id) so the
@@ -574,7 +582,7 @@ function _tagFrame(events, frame) {
  * @param {boolean} [params.skipContextDedup]
  * @param {import('../../shared/timed-run.js').TimedRun} params.run - The search's run: each embedding and each
  *   collection's search is a step of it
- * @returns {Promise<{events: object[], poolEvents: object[], debug: object}>}
+ * @returns {Promise<{events: object[], debug: object}>}
  */
 export async function retrieveEvents({ searchText, keywordQuery, chatLength, settings, liveCollectionIds, ownCollectionKey = null, additionalCandidates, skipLiveQuery, skipContextDedup = false, run }) {
     const topK = (settings.eventbase_retrieval_top_k || 8) * 2; // overfetch for re-rank
@@ -741,6 +749,21 @@ export async function retrieveEvents({ searchText, keywordQuery, chatLength, set
         allCandidates = rawCandidates;
     }
 
+    // An event marked as a copy gives its place to the event it repeats, so one moment takes one seat. The repeated
+    // event passes the filters on its own, as the copy passed the database's.
+    const hasSeatableImportance = event => event.importance == null || event.importance >= minImportance;
+    const { events: withOriginals, replaced } = await replaceEventCopies({
+        events: allCandidates,
+        collectionKeys: liveCollectionIds ?? [],
+        canTakeSeat: event => hasSeatableImportance(event) && removeEventsVisibleInContext([event], { chatLength, settings, skipContextDedup }).length > 0,
+        settings,
+        run,
+    });
+    if (replaced.length > 0) {
+        allCandidates = dedupeEventsByIdentity(withOriginals);
+        log.verbose(`[EventBase] ${replaced.length} marked cop${replaced.length === 1 ? 'y' : 'ies'} replaced by the event repeated`);
+    }
+
     // 3. Filter by minimum importance — server already filtered _rerankApplied
     // candidates via the outer range filter in the formula query, so they pass
     // through unconditionally. Non-rerank candidates (archive events or fallback
@@ -814,12 +837,17 @@ export async function retrieveEvents({ searchText, keywordQuery, chatLength, set
     scored.sort((a, b) => b._finalScore - a._finalScore);
 
     // 5. Duplicate suppression (isDuplicateEvent).
+    const keptNameOf = entityNameReader(readEntityMerges(liveCollectionIds ?? []));
     const dedupedEvents = [];
+    const repeats = [];
     for (const candidate of scored) {
-        const repeated = dedupedEvents.find(accepted => isDuplicateEvent(candidate, accepted, settings));
+        const repeated = dedupedEvents.find(accepted => isDuplicateEvent(candidate, accepted, settings, keptNameOf));
         if (!repeated) {
             dedupedEvents.push(candidate);
-        } else if (log.enabled('trace')) {
+            continue;
+        }
+        repeats.push({ event: candidate, repeated });
+        if (log.enabled('trace')) {
             const hasTiming = typeof repeated.source_window_end === 'number' && typeof candidate.source_window_end === 'number';
             log.trace(`[EventBase] Dedup: "${candidate.event_type}" suppressed (sim=${_candidateSimScore(candidate).toFixed(3)}${candidate._rerankApplied ? ' [formula]' : ''}, ${hasTiming ? `windows ${Math.abs(repeated.source_window_end - candidate.source_window_end)} msgs apart` : 'no timing info'})`);
         }
@@ -845,9 +873,15 @@ export async function retrieveEvents({ searchText, keywordQuery, chatLength, set
 
     return {
         events: finalEvents,
-        // Everything the live searches found, before any filter or trim.
-        poolEvents: rawCandidates,
         debug: {
+            eventFates: searchedEventFates({
+                sentEvents: finalEvents,
+                trimmedEvents: contextDedupedEvents.slice(finalTopK),
+                inContextEvents: dedupedEvents.filter(event => !contextDedupedEvents.includes(event)),
+                repeats,
+                unimportantEvents: allCandidates.filter(event => !importanceFiltered.includes(event)),
+                replaced,
+            }),
             dualQuery,
             keywordScoringMethod: ebSettings.keyword_scoring_method,
             nativeHybridPrefer: settings.hybrid_native_prefer !== false,

@@ -58,7 +58,9 @@ export {
 } from './eventbase-workflow.js';
 export { formatStoryLine } from './eventbase-injection.js';
 export { setMemoryCutWarning } from './memory-cut-warning.js';
+export { resolveAgenticSeats } from './planner-seats-core.js';
 export { chineseScriptNameOf, getEventBaseExtractionPrompt } from './prompts-i18n.js';
+export { describeSearchReport } from './search-report-core.js';
 export { isStoryArcActive } from './story-arc-core.js';
 export { readEntityMerges, shownEntityRows } from './story-arc-entities.js';
 export { buildEntityNameWriter, eventsNamingEntity, filterEntities, holdsName, listEntities, withKeptEntityNames } from './story-arc-entity-core.js';

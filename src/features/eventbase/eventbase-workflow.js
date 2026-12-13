@@ -30,6 +30,7 @@ import { chatWindowsOf, windowsInStretch } from './eventbase-window-grid-core.js
 import { generationRateLimiter, generationRateLimitSettings } from './generation-rate-limiter.js';
 import { insertEvents, isWindowAlreadyExtracted, markWindowExtracted, markWindowUnfinished, getUnfinishedWindowFingerprints, forgetUnfinishedWindowsNotInChat, windowFingerprintsOf, clearExtractionCaches, isLastWindowExtracted, getVectorizationTip, setVectorizationTip, ensureVectorizationTip, shouldUseTipFallback, createWindowReplacement, readEventBaseProgress, writeEventBaseProgress, getAutoSyncMarker, capAutoSyncMarker, autoSyncFirstWindowStart, loadEventWindows, hasReadWindows } from './eventbase-store.js';
 import { retrieveEventsForTurn } from './agentic-retrieval.js';
+import { searchReportOf } from './search-report-core.js';
 import { collectionInUse, noCollectionInUseText, resolveEventBaseRunTarget, sharedCollectionsLockedHere, useChatCollection } from './eventbase-chat-collections.js';
 import { formatEventsForInjectionDetailed, formatStoryArcForInjection } from './eventbase-injection.js';
 import { progressTracker } from '../../shared/progress-tracker.js';
@@ -1300,10 +1301,11 @@ function previewAnswer({ lockedLiveCollections, archiveCollections }, found) {
  * @param {boolean} [params.isQuiet] - A preview for a caller that answers with what it found (searchEventBaseAsReply):
  *   none of a reply's popups show, and a failed search is left to its answer; a setup that cannot run still says so
  * @returns {Promise<void|{injectionText: string|null, eventCount: number, events: object[], failureMessage: string,
- *   lockedCollectionsCount: number, archiveCollectionsCount: number, storyArc?: object|null}>} A preview's answer while
+ *   lockedCollectionsCount: number, archiveCollectionsCount: number, storyArc?: object|null, searchReport?: object}>} A preview's answer while
  *   its run goes on: the block, null when there is none; the events it holds, in the order the search ranked them; why
- *   a search failed, '' when none did; and how many collections it searched. Nothing once the run has ended, as its
- *   caller then says why: the reply step's runWithinTimeLimit, or previewEventBaseRetrieval
+ *   a search failed, '' when none did; how many collections it searched; and what became of every event it found
+ *   (searchReport, from searchReportOf). Nothing once the run has ended, as its caller then says why: the reply step's
+ *   runWithinTimeLimit, or previewEventBaseRetrieval
  */
 export async function runEventBaseRetrieval({ chat, searchText, settings, chatUUID, dryRun = false, testMessage = null, isQuiet = false, inUse = null, run }) {
     const searched = searchedCollectionsOf(settings, { chatUUID, inUse });
@@ -1386,6 +1388,7 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
         return;
     }
     const { events, debug, storyArcShape, storyArcEntityNames } = turnSearch;
+    const searchReport = searchReportOf(debug);
 
     log.trace('[EventBase] Retrieval debug:', debug);
     // A search that failed on its setup, such as a deleted embedding profile, fails every turn until the user fixes it,
@@ -1414,7 +1417,7 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
             if (rawCount > 0) toastr.info(`EventBase: ${rawCount} event(s) already in context`, 'VectFox Retrieval');
             else if (!hasFailedSearch) toastr.info('EventBase: no events matched', 'VectFox Retrieval');
         }
-        if (dryRun) return previewOf({ failureMessage });
+        if (dryRun) return previewOf({ failureMessage, searchReport });
         setExtensionPrompt(EVENTBASE_PROMPT_TAG, '', settings.position, settings.depth, false);
         return;
     }
@@ -1426,7 +1429,7 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
     const injectedCount = injectionResult.includedCount;
     if (!injectionText) {
         log.verbose('[EventBase] Injection text empty after formatting');
-        if (dryRun) return previewOf({ failureMessage });
+        if (dryRun) return previewOf({ failureMessage, searchReport });
         setExtensionPrompt(EVENTBASE_PROMPT_TAG, '', settings.position, settings.depth, false);
         return;
     }
@@ -1451,7 +1454,7 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
 
     // Dry-run: return text without touching the extension prompt slot
     if (dryRun) {
-        return previewOf({ injectionText, eventCount: injectedCount, events, failureMessage, storyArc: debug?.storyArc ?? null });
+        return previewOf({ injectionText, eventCount: injectedCount, events, failureMessage, storyArc: debug?.storyArc ?? null, searchReport });
     }
 
     // Clear any previous EventBase injection
@@ -1482,7 +1485,7 @@ export async function runEventBaseRetrieval({ chat, searchText, settings, chatUU
  * popup, as on a reply, and the console line gives every step's time.
  * @param {object} params - runEventBaseRetrieval's, without dryRun and run
  * @returns {Promise<{injectionText: string|null, eventCount: number, events: object[], failureMessage: string,
- *   lockedCollectionsCount: number, archiveCollectionsCount: number, storyArc?: object|null}>}
+ *   lockedCollectionsCount: number, archiveCollectionsCount: number, storyArc?: object|null, searchReport?: object}>}
  */
 export async function previewEventBaseRetrieval(params) {
     const searched = searchedCollectionsOf(params.settings, params);

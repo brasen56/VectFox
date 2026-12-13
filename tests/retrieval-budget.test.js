@@ -141,10 +141,13 @@ describe('agent mode timeouts', () => {
             .toBe(3 * AGENTIC_PLANNER_TIMEOUT_DEFAULT_MS + AGENTIC_QUERY_TIMEOUT_DEFAULT_MS);
     });
 
-    // The planner does not run under StoryArc mode, so agent mode's switch changes nothing there.
-    it('adds the same for StoryArc mode with agent mode on', () => {
+    // The planner runs beside StoryArc's own calls, after the listing, so the longer of the two ways is added.
+    it('adds the same for StoryArc mode with agent mode on, unless the planner\'s way is the longer one', () => {
         expect(retrievalModeExtraBudgetMs({ ...agentOn, story_arc_mode_enabled: true }))
             .toBe(3 * AGENTIC_PLANNER_TIMEOUT_DEFAULT_MS + AGENTIC_QUERY_TIMEOUT_DEFAULT_MS);
+        const quickPlanner = { story_arc_mode_enabled: true, agentic_retrieval_timeout_ms: 5000, agentic_retrieval_query_timeout_ms: 60000 };
+        expect(retrievalModeExtraBudgetMs({ ...agentOn, ...quickPlanner })).toBe(5000 + 2 * 60000);
+        expect(retrievalModeExtraBudgetMs({ vector_backend: 'qdrant', ...quickPlanner })).toBe(3 * 5000 + 60000);
     });
 
     it('adds nothing for StoryArc mode on a backend it cannot run on', () => {

@@ -195,9 +195,9 @@ VectFox **WorldInfo** 페이지의 **Entity-Lore** 탭에 있습니다. **Use En
 
 ### Agent Mode
 
-보통의 검색은 문자 그대로 입력한 것만 찾을 수 있습니다. Agent Mode는 작은 플래너 모델을 더합니다. 최근 채팅을 읽고, 무엇이 계기였는지, 그때 누가 있었는지 같은 다른 각도에서 검색을 몇 개 더 씁니다. 그렇게 보통의 검색이 놓친 이벤트를 최대 5개 더합니다.
+보통의 검색은 문자 그대로 입력한 것만 찾을 수 있습니다. Agent Mode는 작은 플래너 모델을 더합니다. 최근 채팅을 읽고, 무엇이 계기였는지, 그때 누가 있었는지 같은 다른 각도에서 검색을 몇 개 더 씁니다. 그렇게 보통의 검색이 놓친 이벤트를 최대 5개 더합니다. 이 수는 늘릴 수 있습니다.
 
-Qdrant가 필요하고, StoryArc mode가 켜져 있는 동안에는 동작하지 않습니다. 그 일은 StoryArc가 더 잘하기 때문입니다. 자세한 내용은 [The search](Doc/features/search.md#agent-mode)에 있습니다. StoryArc를 쓰고 있다면 Agent Mode를 켤 필요가 **없습니다**. StoryArc는 Agent Mode의 상위 버전입니다.
+Qdrant가 필요합니다. StoryArc mode가 켜져 있으면 채팅의 링크가 만들어질 때까지만 동작합니다. 링크가 생기면 그 일은 StoryArc가 더 잘하기 때문입니다. 자세한 내용은 [The search](Doc/features/search.md#agent-mode)에 있습니다. StoryArc를 쓰고 있다면 Agent Mode를 켤 필요가 **없습니다**. StoryArc는 Agent Mode의 상위 버전입니다.
 
 ### 진짜 다국어 지원
 

@@ -193,9 +193,9 @@ Both are on the **AutoSync** page, and both are off by default. **Inject recent 
 
 ### Agent Mode
 
-Plain search can only look for what you literally typed. Agent Mode adds a small planner model that reads your recent chat and writes a few more searches from other angles, like what led up to it, or who else was there. Those add up to 5 events the normal search missed.
+Plain search can only look for what you literally typed. Agent Mode adds a small planner model that reads your recent chat and writes a few more searches from other angles, like what led up to it, or who else was there. Those add up to 5 events the normal search missed, or more if you raise it.
 
-It needs Qdrant, and it doesn't run while StoryArc mode is on, since StoryArc does that job better. [The search](Doc/features/search.md#agent-mode) has the details.  Please note that you **do not** need Agent mode enable if you are using Story-Arc.  Story-Arc is a step up of Agent mode.
+It needs Qdrant. With StoryArc mode on, it only runs until the chat has its links, since from then on StoryArc does that job better. [The search](Doc/features/search.md#agent-mode) has the details.  Please note that you **do not** need Agent mode enable if you are using Story-Arc.  Story-Arc is a step up of Agent mode.
 
 ### True multi-language support
 

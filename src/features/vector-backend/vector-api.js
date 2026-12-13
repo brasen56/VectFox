@@ -1052,12 +1052,13 @@ export async function listChunks(collectionId, settings, options = {}) {
  * @param {string} collectionId - Collection ID
  * @param {number|string} hash - The point's hash
  * @param {object} settings - VectFox settings
+ * @param {{signal?: AbortSignal|null}} [request] - signal: cancels the request
  * @returns {Promise<{hash: number, text: string, metadata: object}|null>} null when the collection holds no point of
  *   that hash, or the Standard backend could not read it (its getChunk logs why)
  */
-export async function getChunk(collectionId, hash, settings) {
+export async function getChunk(collectionId, hash, settings, { signal = null } = {}) {
     const backend = await getBackend(settings);
-    return await backend.getChunk(collectionId, hash, settings);
+    return await backend.getChunk(collectionId, hash, settings, { signal });
 }
 
 /**

@@ -917,7 +917,7 @@ export class StandardBackend extends VectorBackend {
      * Get a single chunk by hash (plugin-only feature)
      * Returns null if plugin unavailable
      */
-    async getChunk(collectionId, hash, settings) {
+    async getChunk(collectionId, hash, settings, { signal = null } = {}) {
         if (!this.pluginAvailable) return null;
 
         try {
@@ -928,6 +928,7 @@ export class StandardBackend extends VectorBackend {
                 model: getModelFromSettings(settings),
             }), {
                 headers: getRequestHeaders(),
+                signal,
             });
 
             if (response.ok) {
@@ -935,6 +936,7 @@ export class StandardBackend extends VectorBackend {
                 return data.chunk;
             }
         } catch (e) {
+            if (signal?.aborted) throw e;
             log.warn('VectFox: Plugin getChunk failed:', e);
         }
 
