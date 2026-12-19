@@ -38,6 +38,7 @@ const host = vi.hoisted(() => ({
     choice: null,
     keptWindowSize: undefined,
     savedHashes: [11, 12, 13],
+    historyEvents: [],
     emptyError: null,
     // The names StoryArc's Entity tab hides in the collection in use.
     hiddenNames: [],
@@ -86,6 +87,7 @@ vi.mock('../src/features/eventbase/eventbase-chat-sync.js', () => ({
     }),
 }));
 vi.mock('../src/features/eventbase/eventbase-store.js', () => ({
+    readStoredEvents: vi.fn(async () => [...host.savedHashes.map(hash => ({ _hash: hash })), ...host.historyEvents]),
     getVectorizationTip: () => (host.priorWindows ? 120 : undefined),
     hasReadWindows: () => false,
     // The messages a collection has read, by their hashes, and its windows that failed (eventbase-window-record.test.js).
@@ -202,6 +204,7 @@ beforeEach(async () => {
     host.choice = null;
     host.keptWindowSize = undefined;
     host.savedHashes = [11, 12, 13];
+    host.historyEvents = [];
     host.emptyError = null;
     host.hiddenNames = [];
     host.readAgainPlan = {
@@ -425,7 +428,7 @@ describe('a chat\'s Vectorize', () => {
         expect(lines).toEqual([
             { text: 'This chat reads into:', name: 'Harbor Keeper' },
             { text: 'Catch up reads the messages it has not read.' },
-            { text: 'Start over empties it, then reads the chat again from message 41.' },
+            { text: "Start over removes this chat's events, keeps its history, then reads the chat again from message 41." },
             { text: 'New collection reads the chat from message 41 into a new collection, and keeps this one.' },
         ]);
         expect(choices.map(choice => choice.text)).toEqual(['Catch up', 'Start over', 'New collection']);
@@ -480,10 +483,13 @@ describe('a chat\'s Vectorize', () => {
         host.ownCollections = [IN_USE];
         host.choice = 'start-over';
         host.hiddenNames = ['the guard', 'an old man'];
+        host.historyEvents = [{ history_id: 'old-chat' }, { history_id: 'other-chat' }];
         openContentVectorizer();
         actionOn('vectorize').click();
         await vi.waitFor(() => expect(confirmPopup).toHaveBeenCalledTimes(1));
         expect(confirmPopup.mock.calls[0][0]).toContainEqual({ text: "Names hidden on StoryArc's Entity tab, shown again:", name: '2' });
+        expect(confirmPopup.mock.calls[0][0]).toContainEqual({ text: 'History events stay; the open chat cannot read them again.', name: '2' });
+        expect(confirmPopup.mock.calls[0][0]).toContainEqual({ text: 'Events it deletes, with their StoryArc links:', name: '3' });
     });
 
     it('empties and reads nothing on Cancel, and says in red, reading nothing, when the collection could not be emptied', async () => {
@@ -599,7 +605,7 @@ describe('the End message', () => {
         actionOn('vectorize').click();
         await vi.waitFor(() => expect(runEventBaseOnOpenChat).toHaveBeenCalledTimes(1));
         const [lines] = choicePopup.mock.calls[0];
-        expect(lines[2]).toEqual({ text: 'Start over empties it, then reads the chat again from message 41 to message 90.' });
+        expect(lines[2]).toEqual({ text: "Start over removes this chat's events, keeps its history, then reads the chat again from message 41 to message 90." });
         expect(runEventBaseOnOpenChat.mock.calls[0][2]).toMatchObject({ startFromMessage: 41, endAtMessage: 90, isReadingAgain: false, shouldCompleteProgress: true });
     });
 

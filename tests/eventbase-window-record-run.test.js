@@ -111,7 +111,7 @@ vi.mock('../../../../textgen-settings.js', () => ({}));
 vi.mock('../../../../utils.js', () => ({}));
 
 const { runEventBaseIngestion, EVENT_WINDOWS_UNREAD } = await import('../src/features/eventbase/eventbase-workflow.js');
-const { clearCachesForDeletedOrImportedCollection, keepWindowsOfRemovedEvents, loadEventWindows, readEventBaseProgress } = await import('../src/features/eventbase/eventbase-store.js');
+const { clearCachesForDeletedOrImportedCollection, ensureVectorizationTip, getVectorizationTip, keepWindowsOfRemovedEvents, loadEventWindows, readEventBaseProgress, setVectorizationTip, stampAutoSyncMarker } = await import('../src/features/eventbase/eventbase-store.js');
 const { extractEvents } = await import('../src/features/eventbase/eventbase-extractor.js');
 
 const SETTINGS = { eventbase_window_size: 2, eventbase_window_overlap: 0, eventbase_min_importance_store: 1 };
@@ -147,6 +147,60 @@ beforeEach(() => {
 });
 
 describe('a run on a record trimmed to what its events cannot show', () => {
+    it('a history read again replaces only its own history, even when the live windows hold the same message hashes', async () => {
+        const chatUUID = newChatUUID();
+        const messages = story(0, 1);
+        await vectorize(messages, chatUUID);
+        const liveId = state.points[0].metadata.event_id;
+        const readHistory = historyId => runEventBaseIngestion({
+            messages, chatUUID: historyId, settings: SETTINGS, isReadingAgain: true,
+            collectionIdOverride: collectionIdOf(chatUUID), historyId,
+        });
+        await readHistory('old-a');
+        await readHistory('old-b');
+        const previousA = state.points.find(point => point.metadata.history_id === 'old-a').metadata.event_id;
+        await readHistory('old-a');
+        expect(state.points).toHaveLength(3);
+        expect(state.points.some(point => point.metadata.event_id === liveId)).toBe(true);
+        expect(state.points.some(point => point.metadata.event_id === previousA)).toBe(false);
+        expect(state.points.filter(point => point.metadata.history_id === 'old-b')).toHaveLength(1);
+    });
+
+    it('stores history without advancing the live tip, then probes and stamps only live positions', async () => {
+        const chatUUID = newChatUUID();
+        await vectorize(story(0, 1), chatUUID);
+        expect(getVectorizationTip(collectionKeyOf(chatUUID))).toBe(2);
+        await runEventBaseIngestion({
+            messages: story(20, 25), chatUUID: 'old-chat', settings: SETTINGS,
+            collectionIdOverride: collectionIdOf(chatUUID), historyId: 'old-chat', historyFile: 'old.jsonl',
+        });
+        const histories = state.points.filter(point => point.metadata.history_id);
+        expect(histories).toHaveLength(3);
+        expect(histories.every(point => point.metadata.history_file === 'old.jsonl' && point.metadata.chat_uuid === 'old-chat')).toBe(true);
+        expect(getVectorizationTip(collectionKeyOf(chatUUID))).toBe(2);
+        // Neither the cold probe nor a far-behind check may read the old chat's six-message tip.
+        reload(chatUUID);
+        expect(await ensureVectorizationTip(collectionKeyOf(chatUUID), SETTINGS)).toBe(2);
+        setVectorizationTip(collectionKeyOf(chatUUID), 2);
+        expect(await ensureVectorizationTip(collectionKeyOf(chatUUID), SETTINGS, { commitBoundary: 100, windowSize: 2 })).toBe(2);
+        expect(await stampAutoSyncMarker(collectionKeyOf(chatUUID), SETTINGS)).toBe(2);
+    });
+
+    it('leaves no live tip after a history-only run and does not fast-forward from a saved live tip', async () => {
+        const chatUUID = newChatUUID();
+        setVectorizationTip(collectionKeyOf(chatUUID), 4);
+        await runEventBaseIngestion({
+            messages: story(20, 23), chatUUID: 'old-chat', settings: SETTINGS,
+            collectionIdOverride: collectionIdOf(chatUUID), historyId: 'old-chat',
+        });
+        expect(windowsSent()).toEqual([0, 2]);
+        expect(getVectorizationTip(collectionKeyOf(chatUUID))).toBe(4);
+        reload(chatUUID);
+        // Forget the saved tip too to exercise a collection containing only history.
+        delete state.extensionSettings.vectfox.collections[collectionKeyOf(chatUUID)].eventbaseProgress.vectorizationTip;
+        expect(await ensureVectorizationTip(collectionKeyOf(chatUUID), SETTINGS)).toBeNull();
+    });
+
     it('reads nothing again: the events show the windows the record dropped', async () => {
         const chatUUID = newChatUUID();
         await vectorize(story(0, 5), chatUUID);

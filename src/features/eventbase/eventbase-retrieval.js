@@ -28,6 +28,7 @@ import { searchedEventFates } from './search-report-core.js';
 import { readEntityMerges } from './story-arc-entities.js';
 import { entityNameReader } from './story-arc-entity-core.js';
 import { storyTimeOf } from './story-time-core.js';
+import { isHistoryEvent } from './eventbase-history-core.js';
 import { checkPluginAvailable } from '../../shared/similharity-plugin.js';
 import { isInvalidModelConfigError } from '../../shared/model-config-notifier.js';
 import { ON_STEP_FAILURE, STEP_KINDS } from '../../shared/timed-run.js';
@@ -456,11 +457,9 @@ export function removeEventsVisibleInContext(events, { chatLength, settings, ski
     }
     if (skipContextDedup) return events;
     return events.filter(e => {
-        // _rerankApplied events were already filtered server-side by the outer
-        // range filter in the formula query (when applyContextDedupFilter was
-        // true). Don't re-filter them or we'd double-apply. That filter reads
-        // message numbers, so it is off under a story order.
-        if (e._rerankApplied && !order) return true;
+        if (!order && isHistoryEvent(e)) return true;
+        // Filter here, including native-reranked hits: the server's message-number
+        // filter cannot distinguish a history's numbers from the live chat's.
         const visibleThreshold = (order?.lengthOf(e) ?? chatLength) - dedupDepth;
         const windowEnd = e.source_window_end ?? -1;
         const inRecentContext = windowEnd >= visibleThreshold;
@@ -651,15 +650,15 @@ export async function retrieveEvents({ searchText, keywordQuery, chatLength, set
     const halfLife = !chatLength || chatLength === 0 ? 40 : Math.max(40, chatLength * 0.20);
     const dedupDepthForFilter = settings.deduplication_depth ?? 0;
     const visibleThresholdForFilter = dedupDepthForFilter > 0 ? chatLength - dedupDepthForFilter : -1;
-    // Qdrant scores recency and filters the visible messages by message number. Under a story order both are done here
-    // instead, from the story's numbers.
+    // Qdrant scores recency by message number, or leaves it to story order here. Visibility is always checked here:
+    // its server-side range filter cannot distinguish a history's message numbers from the live chat's.
     const rerankParams = {
         weights: storyOrder ? { ...rerankWeights, recency: 0 } : rerankWeights,
         chatLength: chatLength || 0,
         halfLife,
         minImportance,
         visibleThreshold: visibleThresholdForFilter,
-        applyContextDedupFilter: !skipContextDedup && !storyOrder,
+        applyContextDedupFilter: false,
     };
 
     if (log.enabled('lifecycle')) {

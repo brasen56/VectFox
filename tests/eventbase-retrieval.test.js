@@ -107,6 +107,7 @@ vi.mock('../../../../secrets.js', () => ({ SECRET_KEYS: {} }));
 vi.mock('../../../../textgen-settings.js', () => ({}));
 
 import {
+    removeEventsVisibleInContext,
     retrieveEvents as retrieveEventsInRun,
     searchArchiveEvents as searchArchiveEventsInRun,
 } from '../src/features/eventbase/eventbase-retrieval.js';
@@ -149,6 +150,26 @@ beforeEach(() => {
     checkPluginAvailableMock.mockResolvedValue(true);
     getChunkMock.mockReset().mockResolvedValue(null);
     entityMerges = {};
+});
+
+describe('history visibility', () => {
+    const live = makeEvent(95);
+    const history = makeEvent(96, { history_id: 'old-chat' });
+    const settings = { deduplication_depth: 10 };
+
+    it('never hides history by live message numbers, but still hides visible live hits including native-reranked hits', () => {
+        expect(removeEventsVisibleInContext([live, history], { chatLength: 100, settings })).toEqual([history]);
+        expect(removeEventsVisibleInContext([{ ...live, _rerankApplied: true }, { ...history, _rerankApplied: true }], { chatLength: 100, settings }))
+            .toEqual([{ ...history, _rerankApplied: true }]);
+    });
+
+    it('still filters history by scene time or by its story-order position when one is available', () => {
+        const dated = { ...history, DateTime: '2000-01-01T12:00:00.000Z' };
+        const time = Date.parse(dated.DateTime);
+        expect(removeEventsVisibleInContext([dated], { chatLength: 100, settings, order: { sceneSpan: { from: time - 1, to: time + 1 } } })).toEqual([]);
+        expect(removeEventsVisibleInContext([history], { chatLength: 100, settings, order: { lengthOf: () => 100 } })).toEqual([]);
+        expect(removeEventsVisibleInContext([history], { chatLength: 100, settings, order: { lengthOf: () => 200 } })).toEqual([history]);
+    });
 });
 
 describe('retrieveEvents', () => {
@@ -539,7 +560,7 @@ describe('retrieveEvents: events ordered by story date', () => {
         await search(settings);
         const [, , , , askedByNumber] = backend.hybridQueryWithRerank.mock.calls[0];
         expect(askedByNumber.weights.recency).toBeGreaterThan(0);
-        expect(askedByNumber.applyContextDedupFilter).toBe(true);
+        expect(askedByNumber.applyContextDedupFilter).toBe(false);
     });
 
     it('leaves out the events of the time the visible messages cover, another chat\'s too, and none while Skip visible events is off', async () => {

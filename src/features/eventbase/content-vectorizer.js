@@ -20,12 +20,11 @@ import { getContext } from '../../sillytavern/chat.js';
 import { choicePopup, closePanelPopup, confirmPopup, noticePopup, openPanelPopup } from '../../sillytavern/popup.js';
 import { log } from '../../sillytavern/log.js';
 import { validateLLMConfig } from '../llm-provider/index.js';
-import { getSavedHashes } from '../vector-backend/index.js';
 import { openChatStoryOrder, storyMessages } from '../../shared/chat-messages.js';
 import { hasText } from '../../shared/chat-messages-core.js';
 import { CONNECTION_PROFILE_PROVIDER } from '../../shared/constants.js';
 import { getOpenRouterApiKey } from '../../shared/api-keys.js';
-import { buildArchiveEventCollectionId, buildRegistryKey, getChatUUID, parseRegistryKey } from '../../shared/collection-ids.js';
+import { buildArchiveEventCollectionId, buildRegistryKey, getChatUUID } from '../../shared/collection-ids.js';
 import { chooseCleaningPreset, cleaningPresetChoices, getCleaningSettings, openTextCleaningDialog, presetDescription } from '../text-cleaning/index.js';
 import { progressTracker } from '../../shared/progress-tracker.js';
 import { isInvalidModelConfigError, notifyInvalidModel } from '../../shared/model-config-notifier.js';
@@ -58,8 +57,9 @@ import {
 } from './eventbase-chat-collections.js';
 import {
     countUnreadMessages, emptyEventBaseCollection, getCollectionWindowSize, getUnfinishedWindowFingerprints,
-    getVectorizationTip, hasReadWindows, loadEventWindows, prepareForFreshExtraction, setCollectionWindowSize,
+    getVectorizationTip, hasReadWindows, loadEventWindows, prepareForFreshExtraction, readStoredEvents, setCollectionWindowSize,
 } from './eventbase-store.js';
+import { isHistoryEvent } from './eventbase-history-core.js';
 import { readHiddenEntityNames } from './story-arc-entities.js';
 import { stretchWindowsOf } from './eventbase-window-grid-core.js';
 import { windowFingerprintsOf } from './eventbase-window-record-core.js';
@@ -414,7 +414,7 @@ function askVectorizeChoice(run) {
     return choicePopup([
         { text: 'This chat reads into:', name: collection?.name ?? '' },
         { text: 'Catch up reads the messages it has not read.' },
-        { text: `Start over empties it, then reads the chat again ${stretchWords(run)}.` },
+        { text: `Start over removes this chat's events, keeps its history, then reads the chat again ${stretchWords(run)}.` },
         { text: `New collection reads the chat ${stretchWords(run)} into a new collection, and keeps this one.` },
     ], { choices: [
         { text: 'Catch up', value: 'catch-up' },
@@ -489,9 +489,9 @@ async function vectorizeChatFile(run) {
 }
 
 /**
- * Start over (§2.6): after a red confirm, empty the collection in use, its StoryArc links with its events, and show
+ * Start over (§2.6): after a red confirm, remove the collection's live events, keep its history, and show
  * again the names StoryArc's Entity tab hides (emptyEventBaseCollection), then read the chat again from the Start from
- * message at the dialog's window size. The confirm counts the events and the hidden names. A delete that fails leaves
+ * message at the dialog's window size. The confirm counts deleted events, kept history and hidden names. A delete that fails leaves
  * the collection's progress and hidden names as they were, and says so.
  */
 async function startOver(run) {
@@ -500,8 +500,11 @@ async function startOver(run) {
     const registryKey = inUse?.registryKey;
     if (!registryKey) return;
     let eventCount = null;
+    let historyCount = null;
     try {
-        eventCount = (await getSavedHashes(parseRegistryKey(registryKey).collectionId, settings)).length;
+        const events = await readStoredEvents(registryKey, settings);
+        historyCount = events.filter(isHistoryEvent).length;
+        eventCount = events.length - historyCount;
     } catch (error) {
         log.warn('[EventBase] Start over could not count the events it would delete:', error);
     }
@@ -509,6 +512,7 @@ async function startOver(run) {
     const isConfirmed = await confirmPopup([
         { text: 'Start this collection over?', name: inUse?.name ?? '' },
         ...(eventCount === null ? [] : [{ text: 'Events it deletes, with their StoryArc links:', name: formatCount(eventCount) }]),
+        { text: 'History events stay; the open chat cannot read them again.', ...(historyCount === null ? {} : { name: formatCount(historyCount) }) },
         ...(hiddenNameCount ? [{ text: "Names hidden on StoryArc's Entity tab, shown again:", name: formatCount(hiddenNameCount) }] : []),
         { text: `EventBase then reads the chat again ${stretchWords(run)}, paying for each window.` },
         { text: 'New collection keeps these events, and reads the chat into a new collection instead.' },

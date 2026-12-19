@@ -1,6 +1,6 @@
 # EventBase history backfill: scope
 
-Status, 2026-12-18: proposal. Nothing is built yet except the offline tools that prepare the files (`npm run merge-archive-chats` and `npm run prune-archive-chats`, in `tools/archive-chats/`). It covers `port/upstream-4.1.13`.
+Status, 2026-12-18: Phase 1 reader safeguards implemented; Phases 2–4 remain proposals. The offline tools prepare the files (`npm run merge-archive-chats` and `npm run prune-archive-chats`, in `tools/archive-chats/`). It covers `port/upstream-4.1.13`.
 
 ## The short version
 
@@ -52,6 +52,14 @@ All on one real roleplay chat. Its text stays out of this page.
 - **Story order already places history right.** `storyNumberingOf` orders events by `DateTime`. History is read after everything else, so an undated history event takes its date from its history neighbours in read order. That holds as long as nothing else is read during the run, so don't play while it runs.
 
 ## Phase 1: every reader knows a history event
+
+Implemented with `history_id` and `history_file`, preserving history on Start over. The confirmation counts the history
+that stays. Start over requires readable event payloads and stops without deleting when a backend supplies hashes only.
+Auto-sync's marker scan and a fork's inherited tip also ignore history positions; a fork still inherits history hashes.
+Native re-ranking leaves visible-context filtering to JavaScript so a server-side live-message range cannot hide history.
+The ingestion API accepts `historyId` and `historyFile`, stamps provenance on events and replacement windows, skips the
+live-tip fallback and never raises the live tip for a history run. There is no history-upload UI yet; Phase 2 must add
+the Story date prerequisite before exposing a backfill run.
 
 A history event carries `history_id` (see "Decisions needed"), and its message numbers count within its own old chat. Each of these compares numbers today:
 

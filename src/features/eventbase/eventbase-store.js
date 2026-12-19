@@ -8,7 +8,7 @@
  * ============================================================================
  */
 
-import { insertVectorItems, deleteVectorItems, getSavedHashes, qdrantTarget } from '../vector-backend/index.js';
+import { insertVectorItems, deleteVectorItems, qdrantTarget } from '../vector-backend/index.js';
 import { saveSettingsDebounced, extension_settings } from '../../sillytavern/settings.js';
 import { getRequestHeaders } from '../../sillytavern/requests.js';
 import { storyMessages } from '../../shared/chat-messages.js';
@@ -30,6 +30,7 @@ import { readErrorBody } from '../../shared/server-error-text.js';
 import { announceEventsRemoved } from './eventbase-announcements.js';
 import { writeStoredFields } from './eventbase-write-turns.js';
 import { saveHiddenEntityNames } from './story-arc-entities.js';
+import { isHistoryEvent, liveEventPositions } from './eventbase-history-core.js';
 
 export { eventPointHash };
 
@@ -283,9 +284,7 @@ export async function readStoredEvents(collectionId, settings) {
  * @returns {Promise<{ end: number, createdAt: number|undefined }[]>}
  */
 async function _readEventPositions(collectionId, settings) {
-    return (await readStoredEvents(collectionId, settings))
-        .filter(event => typeof event.source_window_end === 'number')
-        .map(event => ({ end: event.source_window_end, createdAt: event.created_at }));
+    return liveEventPositions(await readStoredEvents(collectionId, settings));
 }
 
 /** The tip those positions prove: one past the highest message any event covers, 0 with none. */
@@ -734,6 +733,7 @@ export async function stampAutoSyncMarker(registryKey, settings, options = {}) {
         const result = await backendInstance.listChunks(collectionId, settings, { limit: 10000 });
         const items = Array.isArray(result?.items) ? result.items : [];
         for (const it of items) {
+            if (isHistoryEvent(it?.metadata)) continue;
             const end = it?.metadata?.source_window_end;
             if (typeof end === 'number' && end > maxEnd) maxEnd = end;
         }
@@ -959,14 +959,13 @@ export function clearExtractionCaches(registryKey) {
 }
 
 /**
- * Start over's emptying (§2.6 of InternalProject/Vectfox/plans/executed/vectfox-multi-collection-per-chat.md): delete every event
- * a collection holds, and with them the StoryArc links stored on them; only once none is left, forget the windows it
+ * Start over deletes live events only, preserving history and dropping its links to the deleted events.
+ * Only once no live event is left, forget the windows it
  * read, the windows that failed and how far it read, show again every name StoryArc's Entity tab hides, as those were
  * hidden from the events deleted, and take the window size given. Where auto-sync started stays, as do the collection's
  * ID, name, locks, auto-sync switch and StoryArc merges, which still say which spellings are one entity, and the
- * collection itself, empty, so discovery keeps listing it. Deletes as many events as a listing gives at a time, until
- * none is listed. Once a collection that held events is empty, EventBase's listener hears that it was emptied
- * (announceEventsRemoved).
+ * collection itself, so discovery keeps listing it. Payloads must be readable to distinguish history safely.
+ * EventBase's listener hears the IDs removed, or that the collection was emptied when no history remains.
  *
  * @param {string} registryKey - The collection's registry key ("backend:id")
  * @param {object} settings - VectFox settings
@@ -977,21 +976,37 @@ export function clearExtractionCaches(registryKey) {
 export async function emptyEventBaseCollection(registryKey, settings, { windowSize }) {
     const { collectionId } = parseRegistryKey(registryKey);
     let deletedCount = 0;
-    let listed = await getSavedHashes(collectionId, settings);
+    let events = await readStoredEvents(collectionId, settings);
+    const liveHashesOf = (stored) => {
+        if (stored.some(event => !Number.isFinite(event._hash)
+            || !(event.eventbase === true || Array.isArray(event.source_message_hashes)))) {
+            throw new Error('Event payloads are required to keep history safe during Start over');
+        }
+        return stored.filter(event => !isHistoryEvent(event)).map(event => event._hash);
+    };
+    let listed = liveHashesOf(events);
+    const removedIds = [];
     while (listed.length) {
+        const liveEvents = events.filter(event => !isHistoryEvent(event));
+        const replacementById = new Map(liveEvents.map(event => [event.event_id, null]));
+        for (const { event, links } of linksMovedToReplacements(events, replacementById)) {
+            await writeStoredFields(collectionId, event._hash, { story_links: links }, settings);
+        }
         await deleteVectorItems(collectionId, listed, settings);
         const deleted = new Set(listed);
-        const next = await getSavedHashes(collectionId, settings);
+        events = await readStoredEvents(collectionId, settings);
+        const next = liveHashesOf(events);
         const keptCount = next.filter(hash => deleted.has(hash)).length;
         if (keptCount) throw new Error(`${keptCount} of the ${listed.length} events it was asked to delete are still stored`);
         deletedCount += listed.length;
+        removedIds.push(...liveEvents.map(event => event.event_id));
         listed = next;
     }
     clearExtractionCaches(registryKey);
     saveHiddenEntityNames(registryKey, []);
     setCollectionWindowSize(registryKey, windowSize);
     log.lifecycle(`[EventBase] Start over emptied ${registryKey}: ${deletedCount} event(s) deleted, hidden entity names shown again, window size ${windowSize}`);
-    if (deletedCount > 0) announceEventsRemoved(collectionId, null);
+    if (deletedCount > 0) announceEventsRemoved(collectionId, events.some(isHistoryEvent) ? removedIds : null);
     return deletedCount;
 }
 

@@ -9,7 +9,7 @@
  * the same moment.
  *
  * A stored event is replaced when it is of the same window (the same first and
- * last message), shares at least one message with the new extraction, and was
+ * last message in the same source: live, or the same history_id), shares at least one message with the new extraction, and was
  * written before it. A run that reads a stretch of the chat again also removes
  * the earlier events of a window whose new read finds none, as they may be junk,
  * such as a status panel read as story. Every run numbers its windows from the
@@ -29,14 +29,17 @@
  * ============================================================================
  */
 
+import { isHistoryEvent } from './eventbase-history-core.js';
+
 /**
- * A window's place in the chat, its first and last message, as one key.
+ * A window's source and place in that chat, as one key. Live keys stay unchanged.
  *
- * @param {{source_window_start?: number, source_window_end?: number}} event
+ * @param {{source_window_start?: number, source_window_end?: number, history_id?: string}} event
  * @returns {string}
  */
 export function windowSpanOf(event) {
-    return `${event.source_window_start}-${event.source_window_end}`;
+    const span = `${event.source_window_start}-${event.source_window_end}`;
+    return isHistoryEvent(event) ? JSON.stringify([event.history_id, span]) : span;
 }
 
 /**
@@ -63,6 +66,7 @@ export function extractionTimeOf(event) {
  * @returns {boolean}
  */
 export function mayHoldEarlierEvents(runEvents, tipAtRunStart) {
+    if (runEvents.some(isHistoryEvent)) return true;
     if (typeof tipAtRunStart !== 'number') return true;
     if (new Set(runEvents.map(windowSpanOf)).size > 1) return true;
     return runEvents.some(event => event.source_window_start < tipAtRunStart);

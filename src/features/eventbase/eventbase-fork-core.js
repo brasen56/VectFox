@@ -12,7 +12,8 @@
  * The parent is the collection whose recorded hashes match the longest run of this
  * chat's opening messages; that run's length is the split point. Only events whose source
  * window ends before the split point are copied — everything after it belongs to
- * the parent's own continuation.
+ * the parent's own continuation. Every history event is copied regardless of its
+ * own message numbers: history comes before every branch point.
  *
  * A branch message's hashes come from sourceMessageHashes (eventbase-message-hash.js): it matches the parent's under
  * any of them, so a parent read before messages were hashed by their words alone is found too. Chunks use the portable
@@ -21,6 +22,7 @@
  */
 
 import { asMessageHashes, isMessageKnown } from './eventbase-message-hash.js';
+import { isHistoryEvent } from './eventbase-history-core.js';
 
 /**
  * Length of the run of leading messages known under any of their hashes.
@@ -93,7 +95,7 @@ export function collectSourceMessageHashes(chunks) {
  * Events whose source window ends before the split point. Events edited in the
  * parent after extraction are kept: the parent still uses them for the same
  * messages. Chunks without a numeric `source_window_end` are not events of a
- * chat window and are dropped.
+ * chat window and are dropped, except history events, which are always copied.
  *
  * @param {Array<{ metadata?: object }>} chunks
  * @param {number} splitPoint - First message index NOT shared with the parent
@@ -101,6 +103,7 @@ export function collectSourceMessageHashes(chunks) {
  */
 export function selectChunksBeforeSplit(chunks, splitPoint) {
     return chunks.filter(chunk => {
+        if (isHistoryEvent(chunk.metadata)) return true;
         const windowEnd = chunk.metadata?.source_window_end;
         return typeof windowEnd === 'number' && windowEnd < splitPoint;
     });
@@ -149,7 +152,7 @@ export function summarizeCopiedWindows(chunks) {
     const sourceHashLists = [];
     for (const chunk of chunks) {
         const { source_window_end: windowEnd, source_message_hashes: sourceHashes } = chunk.metadata || {};
-        if (typeof windowEnd === 'number' && windowEnd > maxWindowEnd) maxWindowEnd = windowEnd;
+        if (!isHistoryEvent(chunk.metadata) && typeof windowEnd === 'number' && windowEnd > maxWindowEnd) maxWindowEnd = windowEnd;
         if (Array.isArray(sourceHashes) && sourceHashes.length > 0) sourceHashLists.push(sourceHashes);
     }
     return { tip: maxWindowEnd + 1, sourceHashLists };

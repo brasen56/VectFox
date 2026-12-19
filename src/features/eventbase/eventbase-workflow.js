@@ -41,6 +41,7 @@ import { resolveEventBaseRetrievalTimeoutMs } from '../../shared/retrieval-budge
 import { ON_STEP_FAILURE, RunEndedError, STEP_KINDS, describeRunEnd, describeRunSteps, settleWithinRun, startTimedRun } from '../../shared/timed-run.js';
 import { log } from '../../sillytavern/log.js';
 import { announceRunEnded } from './eventbase-announcements.js';
+import { windowSpanOf } from './eventbase-window-replacement-core.js';
 
 /** The run a turn's EventBase search goes in, as its messages name it. */
 export const EVENTBASE_SEARCH_RUN_NAME = 'EventBase search';
@@ -223,6 +224,8 @@ function messagesNamed(start, end) {
  *   when the run ends, as a stop or a failure still ends it
  * @param {string} [params.progressTitle] - The progress panel's title
  * @param {string} [params.chatUUID] - Override chat UUID
+ * @param {string|null} [params.historyId] - Old chat's history_id; its run never reads or raises the live tip
+ * @param {string|null} [params.historyFile] - First file's name, stored as history_file with a historyId
  * @param {object} params.settings - VectFox settings
  * @param {AbortSignal|null} [params.abortSignal] - The user's Stop: no window, insert or retry starts once it fires,
  *   and an insert on its way finishes with its window record (D11 of reply-search-steps-and-cancel.md)
@@ -236,7 +239,7 @@ function messagesNamed(start, end) {
  *          insertedEventIds: event_id of each event the run stored; eventIdsWithMovedLinks: event_id of each event that
  *          held a StoryArc link to an event the run replaced
  */
-export async function runEventBaseIngestion({ messages, chatUUID, settings, abortSignal: userStop = null, run = null, progressPlan = null, collectionIdOverride = null, parallelWindows = 3, isAutoSync = false, suppressAutoSyncPopup = false, skipTipFallback = false, windowSizeOverride = undefined, windowOverlapOverride = undefined, startFromMessage = 1, endAtMessage = null, isReadingAgain = false, shouldCompleteProgress = true, progressTitle = 'EventBase Extraction' }) {
+export async function runEventBaseIngestion({ messages, chatUUID, settings, abortSignal: userStop = null, run = null, progressPlan = null, collectionIdOverride = null, parallelWindows = 3, isAutoSync = false, suppressAutoSyncPopup = false, skipTipFallback = false, windowSizeOverride = undefined, windowOverlapOverride = undefined, startFromMessage = 1, endAtMessage = null, isReadingAgain = false, shouldCompleteProgress = true, progressTitle = 'EventBase Extraction', historyId = null, historyFile = null }) {
     // What stops the run: the end of auto-sync before a reply's run, or else the user's Stop.
     const abortSignal = run?.signal ?? userStop;
     const uuid = chatUUID || getChatUUID();
@@ -476,7 +479,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     // The decision rule lives in shouldUseTipFallback() in eventbase-store.js — do
     // not inline the condition here.
     const useTipFallback = shouldUseTipFallback({
-        skipTipFallback: skipTipFallback || isReadingAgain || shouldRecheckManualStart,
+        skipTipFallback: skipTipFallback || Boolean(historyId) || isReadingAgain || shouldRecheckManualStart,
         hasCollection: !!collectionId,
         hasWindowRecord: hasReadWindows(registryKey) || getUnfinishedWindowFingerprints(registryKey, windowSize).size > 0,
     });
@@ -514,7 +517,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     }
 
     // A window this run extracts again replaces the events it holds from earlier extractions.
-    const windowReplacement = createWindowReplacement({ collectionId, settings, tipAtRunStart: getVectorizationTip(registryKey) });
+    const windowReplacement = createWindowReplacement({ collectionId, settings, tipAtRunStart: historyId ? null : getVectorizationTip(registryKey) });
     /**
      * The run ended, finished, stopped or failed: the StoryArc links off the events it removed move to the events
      * that replaced them, and EventBase's listener hears what the run stored. Returns the IDs of the events whose links
@@ -691,7 +694,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
                 }
 
                 // Attach chat_uuid to each event
-                const annotated = rawEvents.map(e => ({ ...e, chat_uuid: uuid }));
+                const annotated = rawEvents.map(e => ({ ...e, chat_uuid: uuid, ...(historyId ? { history_id: historyId, history_file: historyFile } : {}) }));
 
                 // Filter by minimum importance
                 const toStore = annotated.filter(e => e.importance >= minImportanceStore);
@@ -718,11 +721,12 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
             if (r.status !== 'fulfilled' || r.value?.skipped) continue;
             const { events: winEvents, sourceHashes: winHashes, messageHashes: winMessageHashes, windowStart, windowEnd, readStartedAt } = r.value;
             if (!winHashes) continue; // extraction failed — do not mark
-            readHashesBySpan.set(`${windowStart}-${windowEnd}`, winMessageHashes.flat());
+            const windowSource = { source_window_start: windowStart, source_window_end: windowEnd, ...(historyId ? { history_id: historyId } : {}) };
+            readHashesBySpan.set(windowSpanOf(windowSource), winMessageHashes.flat());
             if (winEvents?.length > 0) {
                 allEvents.push(...winEvents);
             } else if (isReadingAgain) {
-                windowsReadEmpty.push({ source_window_start: windowStart, source_window_end: windowEnd, source_message_hashes: winHashes, created_at: readStartedAt });
+                windowsReadEmpty.push({ ...windowSource, source_message_hashes: winHashes, created_at: readStartedAt });
             }
             hashesToMark.push(winHashes);
             if (typeof windowEnd === 'number') endsExtracted.push(windowEnd);
@@ -847,7 +851,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
             for (const winHashes of hashesToMark) {
                 markWindowExtracted(winHashes, registryKey);
             }
-            for (const end of endsExtracted) {
+            for (const end of historyId ? [] : endsExtracted) {
                 setVectorizationTip(registryKey, end + 1);
             }
             if (allEvents.length > 0 || windowsReadEmpty.length > 0) await windowReplacement.replaceEarlierEvents(allEvents, windowsReadEmpty, readHashesBySpan);

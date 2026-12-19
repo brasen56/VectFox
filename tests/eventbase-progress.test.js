@@ -31,6 +31,7 @@ vi.mock('../src/sillytavern/log.js', () => ({
 vi.mock('../src/features/vector-backend/index.js', () => ({
     insertVectorItems: vi.fn(),
     deleteVectorItems: vi.fn(),
+    updateChunkMetadata: vi.fn(),
     purgeVectorIndex: vi.fn(),
     encodeSparseVector: vi.fn(),
     getSavedHashes: vi.fn(),
@@ -40,7 +41,7 @@ vi.mock('../src/features/vector-backend/index.js', () => ({
 
 import { extension_settings } from '../../../../extensions.js';
 import { saveSettingsDebounced } from '../../../../../script.js';
-import { deleteVectorItems, getSavedHashes } from '../src/features/vector-backend/index.js';
+import { deleteVectorItems, getSavedHashes, getBackend, updateChunkMetadata } from '../src/features/vector-backend/index.js';
 import {
     clearAutoSyncMarker,
     clearCachesForDeletedOrImportedCollection,
@@ -230,6 +231,9 @@ describe("Start over's emptying (§2.6)", () => {
     const removals = [];
     beforeEach(() => {
         removals.length = 0;
+        getBackend.mockResolvedValue({ listChunks: async () => ({
+            items: (await getSavedHashes()).map(hash => ({ hash, metadata: { eventbase: true, event_id: `event-${hash}` } })),
+        }) });
         setEventBaseListeners({ onEventsRemoved: (collectionId, eventIds) => removals.push([collectionId, eventIds]) });
     });
     afterEach(() => setEventBaseListeners());
@@ -277,6 +281,41 @@ describe("Start over's emptying (§2.6)", () => {
         const registryKey = freshCollectionKey();
         getSavedHashes.mockResolvedValueOnce([]);
         expect(await emptyEventBaseCollection(registryKey, {}, { windowSize: 6 })).toBe(0);
+        expect(removals).toEqual([]);
+    });
+
+    it('keeps histories and announces only the removed live IDs', async () => {
+        const registryKey = freshCollectionKey();
+        const history = { hash: 99, metadata: { eventbase: true, event_id: 'history', history_id: 'old-chat',
+            story_links: [{ event_id: 'live', type: 'continues' }, { event_id: 'older-history', type: 'continues' }] } };
+        const live = { hash: 11, metadata: { eventbase: true, event_id: 'live' } };
+        const listChunks = vi.fn().mockResolvedValueOnce({ items: [live, history] }).mockResolvedValue({ items: [history] });
+        getBackend.mockResolvedValue({ listChunks });
+        expect(await emptyEventBaseCollection(registryKey, {}, { windowSize: 6 })).toBe(1);
+        expect(deleteVectorItems).toHaveBeenCalledWith(registryKey.slice('qdrant:'.length), [11], {});
+        expect(updateChunkMetadata).toHaveBeenCalledWith(registryKey.slice('qdrant:'.length), 99,
+            { story_links: [{ event_id: 'older-history', type: 'continues' }] }, {});
+        expect(removals).toEqual([[registryKey.slice('qdrant:'.length), ['live']]]);
+    });
+
+    it('refuses hashes-only payloads rather than risk deleting history', async () => {
+        const registryKey = freshCollectionKey();
+        const pointer = pointerOf(registryKey);
+        getBackend.mockResolvedValue({ listChunks: async () => ({ items: [{ hash: 11 }] }) });
+        await expect(emptyEventBaseCollection(registryKey, {}, { windowSize: 6 })).rejects.toThrow('Event payloads are required');
+        expect(deleteVectorItems).not.toHaveBeenCalled();
+        expect(readEventBaseProgress(registryKey)).toEqual(pointer);
+    });
+
+    it('deletes nothing from a history-only collection and resets only live progress', async () => {
+        const registryKey = freshCollectionKey();
+        pointerOf(registryKey);
+        getBackend.mockResolvedValue({ listChunks: async () => ({ items: [
+            { hash: 99, metadata: { eventbase: true, event_id: 'history', history_id: 'old-chat' } },
+        ] }) });
+        expect(await emptyEventBaseCollection(registryKey, {}, { windowSize: 6 })).toBe(0);
+        expect(deleteVectorItems).not.toHaveBeenCalled();
+        expect(readEventBaseProgress(registryKey)).toEqual({ autoSyncStartMarker: 2, windowSize: 6 });
         expect(removals).toEqual([]);
     });
 
