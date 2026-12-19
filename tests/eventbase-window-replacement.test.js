@@ -105,7 +105,7 @@ vi.mock('../../../../textgen-settings.js', () => ({}));
 vi.mock('../../../../utils.js', () => ({}));
 
 const { runEventBaseIngestion } = await import('../src/features/eventbase/eventbase-workflow.js');
-const { clearExtractionCaches, markWindowExtracted, setVectorizationTip } = await import('../src/features/eventbase/eventbase-store.js');
+const { clearExtractionCaches, markWindowExtracted, readEventBaseProgress, setVectorizationTip } = await import('../src/features/eventbase/eventbase-store.js');
 const { hashSourceMessage } = await import('../src/features/eventbase/eventbase-message-hash.js');
 const { deleteVectorItems } = await import('../src/features/vector-backend/vector-api.js');
 const { log } = await import('../src/sillytavern/log.js');
@@ -197,6 +197,22 @@ describe('a window extracted again', () => {
             { collectionId: collectionIdOf(chatUUID), eventsAdded: result.insertedEventIds.length, windowsProcessed: result.windowsProcessed },
         ]);
         expect(result.insertedEventIds).toHaveLength(2);
+    });
+
+    it('reads historical windows again after the backend loses all their events', async () => {
+        const chatUUID = newChatUUID();
+        const chat = buildChat(4);
+        const options = { historyId: 'old', historyFile: 'old.jsonl', skipTipFallback: true };
+        expect((await run(chat, chatUUID, options)).eventsExtracted).toBe(2);
+        expect(readEventBaseProgress(collectionKeyOf(chatUUID)).historyWindows.old).toHaveLength(2);
+        state.points = [];
+
+        const result = await run(chat, chatUUID, options);
+
+        expect(result.eventsExtracted).toBe(2);
+        expect(result.windowsSkipped).toBe(0);
+        expect(state.points).toHaveLength(2);
+        expect(state.points.every(point => point.metadata.history_id === 'old')).toBe(true);
     });
 
     it('leaves one version of each window when the chat is read again from the start', async () => {

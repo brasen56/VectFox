@@ -10,15 +10,16 @@ import { log } from '../../sillytavern/log.js';
 
 /**
  * @type {{onRunEnded: Function|null, onEventsRemoved: Function|null, onCollectionInUseChanged: Function|null,
- *   onEntityNamesMerged: Function|null, onEntityNameSplit: Function|null}}
+ *   onEntityNamesMerged: Function|null, onEntityNameSplit: Function|null, onHistoryBackfillEnded: Function|null}}
  */
-const listeners = { onRunEnded: null, onEventsRemoved: null, onCollectionInUseChanged: null, onEntityNamesMerged: null, onEntityNameSplit: null };
+const listeners = { onRunEnded: null, onEventsRemoved: null, onCollectionInUseChanged: null, onEntityNamesMerged: null, onEntityNameSplit: null, onHistoryBackfillEnded: null };
 
 /**
  * Sets the listeners told of EventBase's runs, removals and collection in use, and of the names StoryArc merged and
  * split. One left out hears nothing.
  * @param {object} set
  * @param {(run: {collectionId: string, eventsAdded: number, windowsProcessed: number, historyId?: string}) => void} [set.onRunEnded]
+ * @param {(run: {collectionId: string, eventsAdded: number, windowsProcessed: number}) => void} [set.onHistoryBackfillEnded]
  * @param {(collectionId: string, eventIds: string[]|null) => void} [set.onEventsRemoved]
  * @param {(inUse: {chatId: string|null, collectionId: string|null}) => void} [set.onCollectionInUseChanged]
  * @param {(merge: {collectionKey: string, keptName: string, otherNames: string[]}) => void} [set.onEntityNamesMerged]
@@ -26,8 +27,9 @@ const listeners = { onRunEnded: null, onEventsRemoved: null, onCollectionInUseCh
  */
 export function setEventBaseListeners({
     onRunEnded = null, onEventsRemoved = null, onCollectionInUseChanged = null, onEntityNamesMerged = null, onEntityNameSplit = null,
+    onHistoryBackfillEnded = null,
 } = {}) {
-    Object.assign(listeners, { onRunEnded, onEventsRemoved, onCollectionInUseChanged, onEntityNamesMerged, onEntityNameSplit });
+    Object.assign(listeners, { onRunEnded, onEventsRemoved, onCollectionInUseChanged, onEntityNamesMerged, onEntityNameSplit, onHistoryBackfillEnded });
 }
 
 /**
@@ -49,10 +51,15 @@ function tell(name, ...args) {
  * A run of EventBase ended, finished, stopped or failed.
  * @param {{collectionId: string, eventsAdded: number, windowsProcessed: number, historyId?: string}} run - eventsAdded:
  *   the events it stored; windowsProcessed: the windows it read; historyId: an individual chat within a historical
- *   operation, whose owner announces its combined result without historyId once the operation ends
+ *   operation, whose owner tells Entity-Lore its combined result once the operation ends
  */
 export function announceRunEnded(run) {
     tell('onRunEnded', run);
+}
+
+/** The combined history operation ended: Entity-Lore alone hears it, after the progress panel closes. */
+export function announceHistoryBackfillEnded(run) {
+    tell('onHistoryBackfillEnded', run);
 }
 
 /**

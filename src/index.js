@@ -95,6 +95,7 @@ setEventBaseListeners({
         }
     },
     onEventsRemoved: announceEventBaseEventsRemoved,
+    onHistoryBackfillEnded: onEventBaseRunEnded,
     onCollectionInUseChanged: announceCollectionInUseChanged,
     onEntityNamesMerged,
     onEntityNameSplit,

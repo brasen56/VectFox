@@ -107,6 +107,7 @@ vi.mock('../../../../secrets.js', () => ({ SECRET_KEYS: {} }));
 vi.mock('../../../../textgen-settings.js', () => ({}));
 
 import {
+    isDuplicateEvent,
     removeEventsVisibleInContext,
     retrieveEvents as retrieveEventsInRun,
     searchArchiveEvents as searchArchiveEventsInRun,
@@ -153,6 +154,15 @@ beforeEach(() => {
 });
 
 describe('history visibility', () => {
+    it.each([null, 'old'])('never compares raw and story-numbered positions from the same history (%s)', history_id => {
+        const raw = makeEvent(10, { history_id, event_type: 'battle', characters: ['Nora'], score: 0.5 });
+        const numbered = { ...raw, event_id: 'numbered', _storedNumbers: { source_window_end: 900 } };
+        expect(isDuplicateEvent(raw, numbered, {}, name => name)).toBe(false);
+        expect(isDuplicateEvent(numbered, raw, {}, name => name)).toBe(false);
+        expect(isDuplicateEvent(raw, { ...raw }, {}, name => name)).toBe(true);
+        expect(isDuplicateEvent(numbered, { ...numbered }, {}, name => name)).toBe(true);
+    });
+
     const live = makeEvent(95);
     const history = makeEvent(96, { history_id: 'old-chat' });
     const settings = { deduplication_depth: 10 };
@@ -607,6 +617,23 @@ describe('retrieveEvents: events ordered by story date', () => {
 describe('retrieveEvents: native visibility replenishment', () => {
     afterEach(() => { vi.mocked(getBackend).mockResolvedValue(null); });
 
+    it('scores recency before discarding candidates below the outer formula cut', async () => {
+        const hits = [1, 2, 3, 4, 99].map(i => makeEvent(i, { score: 0.1, rerankApplied: true }));
+        const backend = { hybridQueryWithRerank: vi.fn(async (_id, _text, limit) => ({
+            hashes: hits.slice(0, limit).map(event => event.event_id), metadata: hits.slice(0, limit),
+        })) };
+        vi.mocked(getBackend).mockResolvedValue(backend);
+        const result = await retrieveEvents({
+            searchText: 'the duel', chatLength: 100, liveCollectionIds: ['qdrant:col_a'],
+            settings: { ...baseSettings, vector_backend: 'qdrant', eventbase_native_rerank: true, eventbase_retrieval_top_k: 2,
+                eventbase_rerank_w_cosine: 0, eventbase_rerank_w_importance: 0, eventbase_rerank_w_persist: 0, eventbase_rerank_w_recency: 1 },
+        });
+        expect(result.events[0].event_id).toBe('evt_99');
+        const call = backend.hybridQueryWithRerank.mock.calls[0];
+        expect(call[2]).toBe(call[5].prefetchLimit);
+        expect(call[4].weights.recency).toBe(0);
+    });
+
     it.each(['message numbers', 'without history', 'failed story listing', 'scene time'])('retrieves older hits below visible native results using %s', async mode => {
         const visible = Array.from({ length: 20 }, (_, i) => makeEvent(100 + i, { score: 0.9, DateTime: '2000-01-01T12:00:00.000Z' }));
         const older = makeEvent(1, { score: 0.8, DateTime: '1999-01-01T12:00:00.000Z' });
@@ -627,7 +654,7 @@ describe('retrieveEvents: native visibility replenishment', () => {
 
         const result = await retrieveEvents({
             searchText: 'the duel', chatLength: 100, liveCollectionIds: ['qdrant:col_a'], storyOrder,
-            settings: { ...baseSettings, vector_backend: 'qdrant', eventbase_native_rerank: true, eventbase_retrieval_top_k: 2, deduplication_depth: 10 },
+            settings: { ...baseSettings, vector_backend: 'qdrant', eventbase_native_rerank: true, eventbase_retrieval_top_k: 2, deduplication_depth: 10, eventbase_rerank_w_recency: 0 },
         });
 
         expect(result.events.map(event => event.event_id)).toEqual(mode === 'without history' ? ['evt_1'] : ['evt_1', 'evt_950']);
@@ -648,7 +675,7 @@ describe('retrieveEvents: native visibility replenishment', () => {
         vi.mocked(getBackend).mockResolvedValue(backend);
         const result = await retrieveEvents({
             searchText: 'the duel', chatLength: 100, liveCollectionIds: ['qdrant:col_a'], skipContextDedup,
-            settings: { ...baseSettings, vector_backend: 'qdrant', eventbase_native_rerank: true, eventbase_retrieval_top_k: 2, ...settings },
+            settings: { ...baseSettings, vector_backend: 'qdrant', eventbase_native_rerank: true, eventbase_retrieval_top_k: 2, eventbase_rerank_w_recency: 0, ...settings },
         });
         const filtering = settings.deduplication_depth > 0 && !skipContextDedup;
         expect(result.events).toHaveLength(filtering ? 0 : 2);

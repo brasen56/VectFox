@@ -274,7 +274,7 @@ describe("Start over's emptying (§2.6)", () => {
             [registryKey.slice('qdrant:'.length), [11, 12, 13], {}],
             [registryKey.slice('qdrant:'.length), [14], {}],
         ]);
-        expect(readEventBaseProgress(registryKey)).toEqual({ autoSyncStartMarker: 2, windowSize: 6 });
+        expect(readEventBaseProgress(registryKey)).toEqual({ autoSyncStartMarker: 2, windowSize: 6, hasStoredEvents: false });
         expect(getVectorizationTip(registryKey)).toBeUndefined();
         expect(removals).toEqual([[registryKey.slice('qdrant:'.length), null]]);
     });
@@ -327,7 +327,7 @@ describe("Start over's emptying (§2.6)", () => {
         ] }) });
         expect(await emptyEventBaseCollection(registryKey, {}, { windowSize: 6 })).toBe(0);
         expect(deleteVectorItems).not.toHaveBeenCalled();
-        expect(readEventBaseProgress(registryKey)).toEqual({ autoSyncStartMarker: 2, windowSize: 6 });
+        expect(readEventBaseProgress(registryKey)).toEqual({ autoSyncStartMarker: 2, windowSize: 6, hasStoredEvents: true });
         expect(removals).toEqual([]);
     });
 

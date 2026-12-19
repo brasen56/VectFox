@@ -188,11 +188,14 @@ async function _runOneLiveQuery({
                 // reads each event's from a plain search beside it, as wide as the re-rank's
                 // similarity leg. A failed search fails this path into the plain one below.
                 const threshold = ebSettings.score_threshold;
-                let limit = topK;
+                // Client-side recency must see the whole similarity candidate pool,
+                // not only the formula's winners without that component.
+                const needsRecencyPool = rerankWeights.recency > 0;
+                let limit = needsRecencyPool ? topK * 4 : topK;
                 let nativeResults;
                 while (true) {
                     signal?.throwIfAborted();
-                    const prefetchLimit = limit * 4;
+                    const prefetchLimit = needsRecencyPool ? limit : limit * 4;
                     const similaritySearch = threshold > 0
                         ? backend.queryCollection(colId, queryText, prefetchLimit, ebSettings, queryVector, { signal }).catch(error => ({ searchError: error }))
                         : null;
@@ -427,6 +430,7 @@ export function isDuplicateEvent(candidate, accepted, settings, keptNameOf) {
     // Raw positions describe only one source chat. Story numbering can put histories
     // on a shared timeline; without it, unrelated histories must never suppress each other.
     if (candidate._sortFrame != null && accepted._sortFrame != null && candidate._sortFrame !== accepted._sortFrame) return false;
+    if (isUnderStoryNumbers(candidate) !== isUnderStoryNumbers(accepted)) return false;
     if (!(isUnderStoryNumbers(candidate) && isUnderStoryNumbers(accepted))
         && (candidate.history_id ?? null) !== (accepted.history_id ?? null)) return false;
     if (accepted.event_type !== candidate.event_type) return false;

@@ -324,7 +324,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
     // If the window record says windows were extracted, or left them to the events, but Qdrant has no data
     // (e.g. collection was deleted externally), reset the record so we start fresh.
     const record = readEventBaseProgress(registryKey);
-    if ((record.extractedWindows?.length ?? 0) > 0 || record.isTrimmed) {
+    if (record.hasStoredEvents !== false && (hasReadWindows(registryKey) || record.isTrimmed || Object.keys(record.historyWindows ?? {}).length > 0)) {
         try {
             const existingHashes = collectionId ? await getSavedHashes(collectionId, settings) : [];
             if (!existingHashes?.length) {
@@ -334,7 +334,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
                 // deleted collection) and skipping every window — the "0 events,
                 // N skipped" re-vectorize bug. ensureVectorizationTip only re-probes
                 // the backend on a cache MISS, so the tip has to be evicted here too.
-                clearExtractionCaches(registryKey);
+                clearExtractionCaches(registryKey, { preserveHistory: false });
             }
         } catch (err) {
             log.warn('[EventBase] Empty-collection check failed — keeping extraction caches:', err);
@@ -862,6 +862,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
         // re-extract them next run). A batch whose events were stored finishes
         // even when Stop came during the insert, so its windows keep one version.
         if (isStored || (allEvents.length === 0 && !abortSignal?.aborted)) {
+            if (isStored) writeEventBaseProgress(registryKey, { hasStoredEvents: true });
             for (const winHashes of hashesToMark) {
                 markWindowExtracted(winHashes, registryKey);
                 rememberHistoryWindow(winHashes);

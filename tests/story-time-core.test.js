@@ -67,6 +67,18 @@ describe('sceneSpanOf', () => {
 });
 
 describe('the order of events', () => {
+    it('breaks tied historical dates by original message order, including events within a window', () => {
+        const same = '1500-07-01T10:00:00';
+        const events = [
+            event('last', 78, same, { history_id: 'old', readAt: 1 }),
+            event('middle', 39, same, { history_id: 'old', readAt: 2 }),
+            event('first-b', 0, same, { history_id: 'old', readAt: 3, order: 1 }),
+            event('first-a', 0, same, { history_id: 'old', readAt: 3 }),
+        ];
+        expect(ids(inStoryOrder(events))).toEqual(['first-a', 'first-b', 'middle', 'last']);
+        expect(ids(inStoryOrder([...events].reverse()))).toEqual(['first-a', 'first-b', 'middle', 'last']);
+    });
+
     it('follows the dates, whatever the message numbers', () => {
         const events = [event('late', 10, '1500-07-09T10:00:00'), event('early', 900, '1500-07-01T10:00:00'), event('middle', 400, '1500-07-05T10:00:00')];
         expect(ids(inStoryOrder(events))).toEqual(['early', 'middle', 'late']);

@@ -43,6 +43,7 @@ import { extension_settings } from '../../../../extensions.js';
 import {
     capAutoSyncMarker,
     clearCachesForDeletedOrImportedCollection,
+    clearExtractionCaches,
     clearWindowCache,
     countUnreadMessages,
     hasReadWindows,
@@ -233,6 +234,24 @@ describe('a listing that proves nothing', () => {
 });
 
 describe("forgetting a collection's windows", () => {
+    it.each([true, false])('preserves history only for a live reset (preserveHistory=%s)', preserveHistory => {
+        const { registryKey } = freshCollection();
+        writeEventBaseProgress(registryKey, {
+            extractedWindows: ['11,12', '21,22'], unfinishedWindows: ['31,32', '41,42'],
+            historyWindows: { old: ['21,22', '41,42'] }, historyFiles: { old: 'old.jsonl' },
+            vectorizationTip: 100, autoSyncStartMarker: 80, windowSize: 2, isTrimmed: true,
+        });
+        clearExtractionCaches(registryKey, { preserveHistory });
+        expect(readEventBaseProgress(registryKey)).toEqual({
+            autoSyncStartMarker: 80, windowSize: 2,
+            ...(preserveHistory ? {
+                extractedWindows: ['21,22'], unfinishedWindows: ['41,42'],
+                historyWindows: { old: ['21,22', '41,42'] }, historyFiles: { old: 'old.jsonl' },
+            } : {}),
+        });
+        expect(isWindowAlreadyExtracted([21, 22], registryKey)).toBe(preserveHistory);
+    });
+
     it('drops the windows its events showed with the record, on clear', async () => {
         const { registryKey } = freshCollection();
         markWindowExtracted([13, 14], registryKey);

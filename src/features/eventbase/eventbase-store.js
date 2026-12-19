@@ -48,6 +48,7 @@ export { eventPointHash };
 //   unfinishedWindows    — the fingerprints of the windows that failed, sent again
 //   historyWindows       — fingerprints owned by each imported history, including empty and failed windows
 //   historyFiles         — the first source filename of each history, including those with no stored events
+//   hasStoredEvents      — false when an empty collection is expected, not evidence of database data loss
 //   autoSyncStartMarker  — the first message auto-sync reads; its windows start there
 //   autoSyncRecheckFrom  — a manual start waiting for a content check, equal to its start marker
 //   windowSize           — the window size Vectorize read it with, which Catch up reads with too: set at
@@ -927,11 +928,12 @@ function _keepUnfinishedWindows(registryKey, shouldKeep) {
  * Clears a collection's live window record and unfinished record, and forgets the windows its events showed, so its
  * next live run reads every window again. History-owned records stay, including windows that produced no events.
  * @param {string} registryKey - The collection's registry key ("backend:id")
+ * @param {{preserveHistory?: boolean}} [options] - false also forgets history ownership after database data loss
  */
-export function clearWindowCache(registryKey) {
+export function clearWindowCache(registryKey, { preserveHistory = true } = {}) {
     forgetEventWindows(registryKey);
     const progress = readEventBaseProgress(registryKey);
-    const historical = new Set(Object.values(progress.historyWindows ?? {}).flat());
+    const historical = new Set(preserveHistory ? Object.values(progress.historyWindows ?? {}).flat() : []);
     const keepHistorical = windows => {
         const kept = windows?.filter(fingerprint => historical.has(fingerprint));
         return kept?.length ? kept : undefined;
@@ -939,6 +941,7 @@ export function clearWindowCache(registryKey) {
     writeEventBaseProgress(registryKey, {
         extractedWindows: keepHistorical(progress.extractedWindows), isTrimmed: undefined,
         unfinishedWindows: keepHistorical(progress.unfinishedWindows),
+        ...(!preserveHistory ? { historyWindows: undefined, historyFiles: undefined, hasStoredEvents: undefined } : {}),
     });
 }
 
@@ -949,18 +952,19 @@ export function clearWindowCache(registryKey) {
  * one but not the other was the stale-tip bug where re-vectorizing a deleted collection
  * fast-forwarded past every window and extracted 0 events.
  *
- * Use this anywhere a collection's extraction state is invalidated wholesale:
- *   - the backend is found empty but a local cache lingers (eventbase-workflow.js)
+ * Use this anywhere a collection's extraction state is invalidated:
+ *   - the backend is found empty but a local cache lingers: preserveHistory: false (eventbase-workflow.js)
  *   - the user hits Vectorize for a fresh start (content-vectorizer.js)
  *
  * Does NOT touch the auto-sync marker — that's a separate concept (where
  * auto-sync should resume), intentionally preserved across these resets.
  *
  * @param {string} registryKey - The collection's registry key ("backend:id")
+ * @param {{preserveHistory?: boolean}} [options] - History stays by default for live-only resets such as Start over
  */
-export function clearExtractionCaches(registryKey) {
+export function clearExtractionCaches(registryKey, options = {}) {
     if (!registryKey) return;
-    clearWindowCache(registryKey);
+    clearWindowCache(registryKey, options);
     clearVectorizationTip(registryKey);
 }
 
@@ -1009,6 +1013,7 @@ export async function emptyEventBaseCollection(registryKey, settings, { windowSi
         listed = next;
     }
     clearExtractionCaches(registryKey);
+    writeEventBaseProgress(registryKey, { hasStoredEvents: events.length > 0 });
     saveHiddenEntityNames(registryKey, []);
     setCollectionWindowSize(registryKey, windowSize);
     log.lifecycle(`[EventBase] Start over emptied ${registryKey}: ${deletedCount} event(s) deleted, hidden entity names shown again, window size ${windowSize}`);

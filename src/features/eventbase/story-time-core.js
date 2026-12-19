@@ -216,15 +216,25 @@ export function storyNumberingOf(events) {
         groups.get(key).push(event);
     }
     const timeByEvent = new Map();
+    const tieOrder = new Map();
     for (const [historyId, group] of groups) {
         if (historyId !== null) group.sort((a, b) => ((a.source_window_start ?? 0) - (b.source_window_start ?? 0))
             || (orderInWindowOf(a) - orderInWindowOf(b)) || ((a.created_at ?? 0) - (b.created_at ?? 0)));
         const groupTimes = storyTimesOf(group);
         group.forEach((event, index) => timeByEvent.set(event, groupTimes[index]));
     }
+    // Replace each history's read-order slots with its message-order events. This
+    // keeps ties across sources stable without a non-transitive pairwise comparator.
+    const nextInGroup = new Map();
+    readEvents.forEach((event, place) => {
+        const key = event.history_id ?? null;
+        const index = nextInGroup.get(key) ?? 0;
+        tieOrder.set(groups.get(key)[index], place);
+        nextInGroup.set(key, index + 1);
+    });
     const times = readEvents.map(event => timeByEvent.get(event));
     const order = readEvents.map((event, place) => ({ event, place, time: times[place], window: readWindowOf(event) }))
-        .sort((a, b) => (a.time - b.time) || (a.place - b.place));
+        .sort((a, b) => (a.time - b.time) || (tieOrder.get(a.event) - tieOrder.get(b.event)));
 
     const stretches = [];
     const stretchCountOf = new Map();

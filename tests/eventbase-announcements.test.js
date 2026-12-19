@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../src/sillytavern/log.js', () => ({ log: { warn: vi.fn(), error: vi.fn(), lifecycle: vi.fn(), verbose: vi.fn(), trace: vi.fn() } }));
 
 const {
-    announceCollectionInUseChanged, announceEntityNameSplit, announceEntityNamesMerged, announceEventsRemoved, announceRunEnded, setEventBaseListeners,
+    announceCollectionInUseChanged, announceEntityNameSplit, announceEntityNamesMerged, announceEventsRemoved, announceHistoryBackfillEnded, announceRunEnded, setEventBaseListeners,
 } = await import('../src/features/eventbase/eventbase-announcements.js');
 const { log } = await import('../src/sillytavern/log.js');
 
@@ -20,6 +20,19 @@ afterEach(() => {
 });
 
 describe("EventBase's announcements", () => {
+    it('sends aggregate history completion only to its dedicated listener, without counting runs twice', () => {
+        const runs = vi.fn();
+        const history = vi.fn();
+        setEventBaseListeners({ onRunEnded: runs, onHistoryBackfillEnded: history });
+        const aggregate = { collectionId: HARBOR_EVENTS, eventsAdded: 5, windowsProcessed: 2 };
+        announceRunEnded({ ...aggregate, eventsAdded: 2, windowsProcessed: 1, historyId: 'a' });
+        announceRunEnded({ ...aggregate, eventsAdded: 3, windowsProcessed: 1, historyId: 'b' });
+        announceHistoryBackfillEnded(aggregate);
+        expect(runs).toHaveBeenCalledTimes(2);
+        expect(runs.mock.calls.reduce((sum, [run]) => sum + run.eventsAdded, 0)).toBe(5);
+        expect(history).toHaveBeenCalledExactlyOnceWith(aggregate);
+    });
+
     it('tells each listener its own kind only', () => {
         const heard = { runs: [], removals: [], inUse: [], merges: [], splits: [] };
         setEventBaseListeners({
