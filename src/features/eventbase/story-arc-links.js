@@ -64,6 +64,8 @@ const MAX_CONSECUTIVE_FAILURES = 10;
 /** More new events than this wait for the StoryArc button, so a large import never spends without showing its cost. */
 const NEW_EVENT_LINK_LIMIT = 50;
 const NEW_EVENT_PARALLEL_CALLS = 3;
+/** Observe the caller's shared Stop even while every worker waits for a rate-limit slot. */
+const LINK_STOP_CHECK_MS = 100;
 /** Links put back from a file or deleted at once: database writes with no LLM call, as many as a pass's most. */
 const LINK_WRITES_AT_ONCE = LINK_PARALLEL_CALLS_MAX;
 /** Hits a new event's candidates come from. Older events far outnumber newer ones, so few hits are lost as later events. */
@@ -73,20 +75,28 @@ const NEW_EVENT_POOL_SIZE = 40;
 const messageOf = event => withStoredNumbers(event).source_window_start;
 
 /** One LLM decision, without storing it. Events with nothing earlier need no call. */
-async function _decideLinks(event, candidates, llmConnection, settings) {
+async function _decideLinks(event, candidates, llmConnection, settings, abortSignal, checkStop) {
+    checkStop();
+    abortSignal.throwIfAborted();
     if (!candidates.length) return { links: [], droppedCount: 0 };
     const reply = await generationRateLimiter.execute(
-        () => callLlmForJson({
-            systemPrompt: STORY_LINK_PROMPT,
-            userMessage: buildStoryLinkMessage(event, candidates),
-            llmConnection,
-            timeoutMs: LINK_TIMEOUT_MS,
-            maxTokens: resolveStoryArcMaxTokens(settings),
-            contextLabel: 'StoryArc links',
-            feature: LLM_CALL_FEATURES.storyArc,
-        }),
+        () => {
+            // Also guard dispatch when throttling is disabled or a slot frees before the next Stop check.
+            checkStop();
+            abortSignal.throwIfAborted();
+            return callLlmForJson({
+                systemPrompt: STORY_LINK_PROMPT,
+                userMessage: buildStoryLinkMessage(event, candidates),
+                llmConnection,
+                timeoutMs: LINK_TIMEOUT_MS,
+                maxTokens: resolveStoryArcMaxTokens(settings),
+                contextLabel: 'StoryArc links',
+                feature: LLM_CALL_FEATURES.storyArc,
+            });
+        },
         generationRateLimitSettings(settings),
         'story-links',
+        abortSignal,
     );
     return readStoryLinks(reply, candidates);
 }
@@ -107,7 +117,7 @@ function _storeEventLinks(collectionId, event, links, settings) {
 }
 
 /**
- * Run `work`, trying once more after a failure, unless the model is invalid, which no retry can fix.
+ * Run `work`, trying once more after a failure, unless cancelled or the model is invalid, which no retry can fix.
  *
  * @param {() => Promise<any>} work
  * @param {string} description - What failed, for the log
@@ -121,7 +131,7 @@ async function _tryTwice(work, description) {
             return await work();
         } catch (err) {
             lastError = err;
-            if (isInvalidModelConfigError(err)) break;
+            if (err?.name === 'AbortError' || isInvalidModelConfigError(err)) break;
             log.warn(`[VectFox-StoryArc] ${description} failed on attempt ${attempt} of ${LINK_ATTEMPTS}:`, err);
         }
     }
@@ -139,7 +149,7 @@ async function _tryTwice(work, description) {
  * @param {string} params.collectionId
  * @param {object} params.llmConnection
  * @param {object} params.settings
- * @param {() => boolean} [params.shouldStop] - Checked before each event
+ * @param {() => boolean} [params.shouldStop] - Checked before dispatch and while waiting for a rate-limit slot
  * @param {(event: object, err: Error) => void} params.onEventFailed
  * @param {(tally: object) => void} [params.onEventFinished]
  * @returns {Promise<{finishedCount: number, linkedCount: number, failedCount: number, droppedLinkCount: number, stopReason: string}>}
@@ -148,10 +158,15 @@ async function _linkEvents({ events, parallelCalls, findCandidates, collectionId
     const tally = { finishedCount: 0, linkedCount: 0, failedCount: 0, droppedLinkCount: 0, stopReason: '' };
     let consecutiveFailures = 0;
     let next = 0;
+    const controller = new AbortController();
+    const checkStop = () => {
+        if (shouldStop() || tally.stopReason) controller.abort();
+    };
+    const stopTimer = setInterval(checkStop, LINK_STOP_CHECK_MS);
     const linkOneEvent = async (event) => {
         const candidates = await findCandidates(event);
         const label = `The event at message ${messageOf(event)}`;
-        const decision = await _tryTwice(() => _decideLinks(event, candidates, llmConnection, settings), `${label}: its link decision`);
+        const decision = await _tryTwice(() => _decideLinks(event, candidates, llmConnection, settings, controller.signal, checkStop), `${label}: its link decision`);
         // Only the write is tried again here, so a failed write never pays for a second decision.
         await _tryTwice(() => _storeEventLinks(collectionId, event, decision.links, settings), `${label}: storing its links`);
         return decision;
@@ -165,6 +180,8 @@ async function _linkEvents({ events, parallelCalls, findCandidates, collectionId
                 tally.droppedLinkCount += droppedCount;
                 consecutiveFailures = 0;
             } catch (err) {
+                // A queued decision was never sent: leave it undecided, not failed or finished.
+                if (err?.name === 'AbortError' && controller.signal.aborted) return;
                 tally.failedCount++;
                 consecutiveFailures++;
                 onEventFailed(event, err);
@@ -179,7 +196,11 @@ async function _linkEvents({ events, parallelCalls, findCandidates, collectionId
             onEventFinished(tally);
         }
     };
-    await Promise.all(Array.from({ length: Math.min(parallelCalls, events.length) }, runWorker));
+    try {
+        await Promise.all(Array.from({ length: Math.min(parallelCalls, events.length) }, runWorker));
+    } finally {
+        clearInterval(stopTimer);
+    }
     return tally;
 }
 
@@ -484,7 +505,7 @@ async function _runLinkSteps({ collectionId, settings, shouldStop, stepTitles, e
             tallies[key] = { total: toLink.length, finishedCount: 0, linkedCount: 0, failedCount: 0, droppedLinkCount: 0, stopReason: '' };
             continue;
         }
-        progressTracker.show(stepTitles[key], toLink.length, 'Events', { unitLabel: 'Events' });
+        progressTracker.show(stepTitles[key], toLink.length, 'Events', { unitLabel: 'Events', preserveErrors: true });
         const tally = await _linkEvents({
             events: toLink,
             parallelCalls: NEW_EVENT_PARALLEL_CALLS,

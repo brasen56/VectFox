@@ -70,24 +70,27 @@ export class ProgressTracker {
      * @param {string} operation - The run's title, such as "EventBase Extraction"
      * @param {number} totalItems - How many items the run has
      * @param {string} itemLabel - What an item is: "Windows", "Steps", "Events"
-     * @param {{unitLabel?: string, foundLabel?: string}} [labels] - unitLabel names what updateEmbeddingProgress counts
-     *   ("Chunks" unless said; "Messages" on EventBase); foundLabel, when given, names what updateChunks counts ("Events")
+     * @param {{unitLabel?: string, foundLabel?: string, preserveErrors?: boolean}} [labels] - unitLabel names what updateEmbeddingProgress counts
+     *   ("Chunks" unless said; "Messages" on EventBase); foundLabel, when given, names what updateChunks counts ("Events");
+     *   preserveErrors keeps earlier steps' errors when opening the next step of the same run
      */
-    show(operation, totalItems = 0, itemLabel = 'Progress', { unitLabel = DEFAULT_UNIT_LABEL, foundLabel = '' } = {}) {
+    show(operation, totalItems = 0, itemLabel = 'Progress', { unitLabel = DEFAULT_UNIT_LABEL, foundLabel = '', preserveErrors = false } = {}) {
         this.currentOperation = operation;
         this.isComplete = false;
         this.completedSuccess = false;
         this.finalStatus = '';
         this.isCancelling = false;
         this.labels = { itemLabel, unitLabel, foundLabel };
-        this.stats = freshStats(totalItems);
+        const errors = preserveErrors ? this.stats.errors : [];
+        this.stats = { ...freshStats(totalItems), errors };
 
         if (!this.panel) this.createPanel();
         // Last on the topmost open popup, so a run started from a popup shows above it, else last on the page, so it
         // layers above any ST panel opened after it
         placeOnTopmostModalLayer(this.panel);
         this.panel.removeAttribute('data-progress-outcome');
-        showPart(this.elements.errors, false);
+        this.elements.errors.innerHTML = progressErrorsMarkup(errors.map(each => each.message));
+        showPart(this.elements.errors, errors.length > 0);
         showPart(this.elements.current, false);
 
         this.startTimeUpdater();

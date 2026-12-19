@@ -650,8 +650,8 @@ describe('linkEventsReadAgain', () => {
         expect(movedCall).toContain('(message 30)');
         expect(Object.keys(writtenLinks()).sort()).toEqual(['2', '3', '4']);
         expect(progressMock.show.mock.calls).toEqual([
-            [STEP_TITLES.newEvents, 2, 'Events', { unitLabel: 'Events' }],
-            [STEP_TITLES.movedLinks, 1, 'Events', { unitLabel: 'Events' }],
+            [STEP_TITLES.newEvents, 2, 'Events', { unitLabel: 'Events', preserveErrors: true }],
+            [STEP_TITLES.movedLinks, 1, 'Events', { unitLabel: 'Events', preserveErrors: true }],
         ]);
         expect(progressMock.updateEmbeddingProgress).toHaveBeenLastCalledWith(1, 1);
         expect(progressMock.complete).not.toHaveBeenCalled();
