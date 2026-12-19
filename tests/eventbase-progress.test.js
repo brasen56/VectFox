@@ -83,6 +83,18 @@ beforeEach(() => {
 });
 
 describe("a collection's pointer, in its record", () => {
+    it('scans all pages for live coverage beyond ten thousand historical events', async () => {
+        const registryKey = freshCollectionKey();
+        const items = Array.from({ length: 50001 }, (_, hash) => ({ hash, metadata: { history_id: 'old', source_window_end: 99999 } }));
+        items.push({ hash: 50001, metadata: { source_window_end: 123 } });
+        const listChunks = vi.fn(async (_id, _settings, { offset, limit }) => ({
+            items: items.slice(offset, offset + limit), total: items.length, hasMore: offset + limit < items.length,
+        }));
+        vi.mocked(getBackend).mockResolvedValue({ listChunks });
+        expect(await stampAutoSyncMarker(registryKey, {})).toBe(124);
+        expect(listChunks.mock.calls.length).toBeGreaterThan(1);
+    });
+
     it('merges the parts written, removes a part written as undefined, and keeps the rest of the record', () => {
         const registryKey = freshCollectionKey();
         extension_settings.vectfox.collections[registryKey] = { scope: 'chat', lockedToChatIds: ['Harbor Night'] };

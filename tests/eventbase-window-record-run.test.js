@@ -114,7 +114,7 @@ vi.mock('../src/features/llm-provider/index.js', () => ({ readOpenRouterModelPri
 vi.mock('../src/features/eventbase/story-arc-links.js', () => ({ readLinkModelPrice: vi.fn() }));
 
 const { runEventBaseIngestion, EVENT_WINDOWS_UNREAD } = await import('../src/features/eventbase/eventbase-workflow.js');
-const { clearCachesForDeletedOrImportedCollection, ensureVectorizationTip, getVectorizationTip, keepWindowsOfRemovedEvents, loadEventWindows, readEventBaseProgress, setVectorizationTip, stampAutoSyncMarker } = await import('../src/features/eventbase/eventbase-store.js');
+const { clearCachesForDeletedOrImportedCollection, emptyEventBaseCollection, ensureVectorizationTip, getVectorizationTip, keepWindowsOfRemovedEvents, loadEventWindows, prepareForFreshExtraction, readEventBaseProgress, setVectorizationTip, stampAutoSyncMarker } = await import('../src/features/eventbase/eventbase-store.js');
 const { extractEvents } = await import('../src/features/eventbase/eventbase-extractor.js');
 const { readCollectionHistories, removeCollectionHistory } = await import('../src/features/eventbase/history-backfill.js');
 
@@ -151,6 +151,23 @@ beforeEach(() => {
 });
 
 describe('a run on a record trimmed to what its events cannot show', () => {
+    it('keeps successfully extracted empty historical windows through both Start over resets', async () => {
+        const chatUUID = newChatUUID();
+        await vectorize(story(0, 1), chatUUID);
+        const run = { messages: story(20, 23), chatUUID: 'empty-history', settings: SETTINGS,
+            collectionIdOverride: collectionIdOf(chatUUID), historyId: 'empty-history' };
+        extractEvents.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+        await runEventBaseIngestion(run);
+        await emptyEventBaseCollection(collectionKeyOf(chatUUID), SETTINGS, { windowSize: 2 });
+        await prepareForFreshExtraction(collectionKeyOf(chatUUID));
+        reload(chatUUID);
+        extractEvents.mockClear();
+        await runEventBaseIngestion(run);
+        expect(extractEvents).not.toHaveBeenCalled();
+        await vectorize(story(0, 1), chatUUID);
+        expect(windowsSent()).toEqual([0]);
+    });
+
     it('lists an all-zero-event history, removes its records and reads it again without moving live progress', async () => {
         const chatUUID = newChatUUID();
         await vectorize(story(0, 1), chatUUID);

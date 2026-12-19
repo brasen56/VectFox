@@ -503,6 +503,29 @@ describe('retrieveEvents: copies and fates', () => {
     const fatesOf = result => Object.fromEntries(result.debug.eventFates.map(fate => [fate.event.event_id, fate.outcome]));
     const copyOfEvent = (i, repeatedId, overrides = {}) => makeEvent(i, { continuity: { v: 1, duplicate_of: { event_id: repeatedId, status: 'active' } }, ...overrides });
 
+    it.each([false, true])('removes visible hits before they suppress older memories (native=%s)', async native => {
+        const scene = { event_type: 'battle', characters: ['Nora'], _rerankApplied: native };
+        const result = await search([makeEvent(95, { ...scene, score: 0.7 }), makeEvent(89, { ...scene, score: 0.6 })], { deduplication_depth: 10 });
+        expect(fatesOf(result)).toEqual({ evt_95: 'in-context', evt_89: 'sent' });
+    });
+
+    it.each(['message', 'no-dates', 'not-read'])('does not compare unrelated raw history positions (%s)', async outcome => {
+        const scene = { event_type: 'battle', characters: ['Nora'], score: 0.5 };
+        const events = [
+            makeEvent(90, scene),
+            makeEvent(91, { ...scene, history_id: 'old-a' }),
+            makeEvent(92, { ...scene, history_id: 'old-b' }),
+        ];
+        queryCollectionMock.mockResolvedValue({ hashes: [90, 91, 92], metadata: events });
+        const storyOrder = outcome === 'message' ? null : { ready: Promise.resolve({
+            place: event => event, lengthOf: () => undefined, sceneSpan: null, outcome,
+        }) };
+        const result = await retrieveEvents({ searchText: 'the battle', chatLength: 100, settings: baseSettings, liveCollectionIds: ['col_a'], storyOrder });
+        expect(result.events.map(event => event.event_id)).toEqual(['evt_90', 'evt_91', 'evt_92']);
+        expect(result.events[1]._finalScore).toBe(result.events[2]._finalScore);
+        expect(result.events[0]._finalScore).toBeGreaterThan(result.events[1]._finalScore);
+    });
+
     it('sends the event a marked copy repeats, once, read from the collection when the search missed it', async () => {
         getChunkMock.mockResolvedValue({ hash: 99, text: 'the original', metadata: makeEvent(9, { score: undefined }) });
         const result = await search([copyOfEvent(1, 'evt_9'), copyOfEvent(2, 'evt_9'), makeEvent(3)]);
@@ -568,7 +591,7 @@ describe('retrieveEvents: events ordered by story date', () => {
         backend.hybridQueryWithRerank.mockClear();
         await search(settings);
         const [, , , , askedByNumber] = backend.hybridQueryWithRerank.mock.calls[0];
-        expect(askedByNumber.weights.recency).toBeGreaterThan(0);
+        expect(askedByNumber.weights.recency).toBe(0);
         expect(askedByNumber.applyContextDedupFilter).toBe(false);
     });
 

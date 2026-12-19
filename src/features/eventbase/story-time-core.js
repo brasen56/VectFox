@@ -120,7 +120,7 @@ export function sceneSpanOf(messageTexts) {
 const identityOf = event => event.event_id ?? event._hash;
 
 /** The window an event was read from, one read apart from another read of the same messages. */
-const readWindowOf = event => `${event.source_window_start}-${event.source_window_end}-${event.created_at}`;
+const readWindowOf = event => JSON.stringify([event.history_id ?? null, event.source_window_start, event.source_window_end, event.created_at]);
 
 /** An event's place within its window: as stored, or for an older event as its event_id ends with. */
 function orderInWindowOf(event) {
@@ -186,7 +186,7 @@ function storyTimesOf(readEvents) {
         const after = dated[next]?.place ?? -1;
         const isInWindow = other => other >= 0 && readWindowOf(readEvents[other]) === readWindowOf(readEvents[place]);
         const isAfterCloser = after >= 0 && (before < 0 || (isInWindow(after) && !isInWindow(before)));
-        return times[isAfterCloser ? after : before];
+        return times[isAfterCloser ? after : before] ?? null;
     });
 }
 
@@ -207,7 +207,22 @@ const windowSizeOf = event => Math.max(1, (event.source_window_end ?? 0) - (even
 export function storyNumberingOf(events) {
     if (!events.some(event => eventTimeOf(event) !== null)) return null;
     const readEvents = inReadOrder(events);
-    const times = storyTimesOf(readEvents);
+    // A history's extraction may be resumed out of order. Its own message positions, not
+    // the time it was imported beside the live chat, identify its neighbouring dates.
+    const groups = new Map();
+    for (const event of readEvents) {
+        const key = event.history_id ?? null;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(event);
+    }
+    const timeByEvent = new Map();
+    for (const [historyId, group] of groups) {
+        if (historyId !== null) group.sort((a, b) => ((a.source_window_start ?? 0) - (b.source_window_start ?? 0))
+            || (orderInWindowOf(a) - orderInWindowOf(b)) || ((a.created_at ?? 0) - (b.created_at ?? 0)));
+        const groupTimes = storyTimesOf(group);
+        group.forEach((event, index) => timeByEvent.set(event, groupTimes[index]));
+    }
+    const times = readEvents.map(event => timeByEvent.get(event));
     const order = readEvents.map((event, place) => ({ event, place, time: times[place], window: readWindowOf(event) }))
         .sort((a, b) => (a.time - b.time) || (a.place - b.place));
 

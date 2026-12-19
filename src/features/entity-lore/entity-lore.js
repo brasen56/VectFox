@@ -176,9 +176,12 @@ export function entityLoreProblem(settings) {
 /**
  * After an EventBase run (§4.1): a run of at most 5 entries when it added events to the open chat's collection in use
  * and Entity-Lore runs; during a run, one more after it.
- * @param {{collectionId: string, eventsAdded: number}} run - What EventBase announces
+ * @param {{collectionId: string, eventsAdded: number, historyId?: string}} run - What EventBase announces
  */
-export function onEventBaseRunEnded({ collectionId, eventsAdded }) {
+export function onEventBaseRunEnded({ collectionId, eventsAdded, historyId }) {
+    // Individual history chats share one extraction operation and its progress panel.
+    // Its owner announces the combined result after releasing that panel's Stop handler.
+    if (historyId) return;
     const settings = extension_settings.vectfox;
     if (!(eventsAdded > 0) || entityLoreProblem(settings)) return;
     if (collectionInUse(settings).collection?.collectionId !== collectionId) return;

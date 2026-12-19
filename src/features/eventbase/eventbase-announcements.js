@@ -18,7 +18,7 @@ const listeners = { onRunEnded: null, onEventsRemoved: null, onCollectionInUseCh
  * Sets the listeners told of EventBase's runs, removals and collection in use, and of the names StoryArc merged and
  * split. One left out hears nothing.
  * @param {object} set
- * @param {(run: {collectionId: string, eventsAdded: number, windowsProcessed: number}) => void} [set.onRunEnded]
+ * @param {(run: {collectionId: string, eventsAdded: number, windowsProcessed: number, historyId?: string}) => void} [set.onRunEnded]
  * @param {(collectionId: string, eventIds: string[]|null) => void} [set.onEventsRemoved]
  * @param {(inUse: {chatId: string|null, collectionId: string|null}) => void} [set.onCollectionInUseChanged]
  * @param {(merge: {collectionKey: string, keptName: string, otherNames: string[]}) => void} [set.onEntityNamesMerged]
@@ -47,8 +47,9 @@ function tell(name, ...args) {
 
 /**
  * A run of EventBase ended, finished, stopped or failed.
- * @param {{collectionId: string, eventsAdded: number, windowsProcessed: number}} run - eventsAdded: the events it
- *   stored; windowsProcessed: the windows it read
+ * @param {{collectionId: string, eventsAdded: number, windowsProcessed: number, historyId?: string}} run - eventsAdded:
+ *   the events it stored; windowsProcessed: the windows it read; historyId: an individual chat within a historical
+ *   operation, whose owner announces its combined result without historyId once the operation ends
  */
 export function announceRunEnded(run) {
     tell('onRunEnded', run);

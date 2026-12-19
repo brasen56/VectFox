@@ -250,6 +250,17 @@ beforeEach(() => {
 });
 
 describe('when a run starts (§4.1)', () => {
+    it('ignores individual historical chats and runs after the combined operation ends', async () => {
+        host.events = eventsNaming('Tamsin', 12);
+        onEventBaseRunEnded({ collectionId: 'harbor-collection', eventsAdded: 3, historyId: 'old-chat' });
+        await settle();
+        expect(readChatStoryEvents).not.toHaveBeenCalled();
+        expect(host.ask).not.toHaveBeenCalled();
+        await runAfterEventBase();
+        expect(readChatStoryEvents).toHaveBeenCalledOnce();
+        expect(createLorebookEntry).toHaveBeenCalledOnce();
+    });
+
     it('writes nothing after an EventBase run that added no events, or another collection\'s, or while Entity-Lore, StoryArc or LoreBase is off', async () => {
         host.events = eventsNaming('Tamsin', 12);
         await runAfterEventBase(0);

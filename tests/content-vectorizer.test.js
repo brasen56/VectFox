@@ -133,6 +133,7 @@ vi.mock('../src/features/eventbase/eventbase-read-again.js', () => ({
     finishReadingAgain: vi.fn(async () => host.readAgainVerdict),
 }));
 vi.mock('../src/features/eventbase/history-backfill.js', () => ({ describeHistoryBackfill: vi.fn(async () => [{ text: 'History confirmation' }]) }));
+vi.mock('../src/features/eventbase/eventbase-announcements.js', () => ({ announceRunEnded: vi.fn() }));
 vi.mock('../src/shared/api-keys.js', () => ({ getOpenRouterApiKey: () => '' }));
 vi.mock('../src/shared/collection-ids.js', () => ({
     getChatUUID: () => 'chat-uuid',
@@ -158,6 +159,8 @@ vi.mock('../src/shared/pick-files.js', () => ({ pickFiles: vi.fn(async () => [])
 const { openContentVectorizer, backfillCurrentChatWithProgress, syncOpenChat, vectorizeOpenChatStretch } = await import('../src/features/eventbase/content-vectorizer.js');
 const { runEventBaseOnOpenChat } = await import('../src/features/eventbase/eventbase-chat-sync.js');
 const { runEventBaseIngestion } = await import('../src/features/eventbase/eventbase-workflow.js');
+const { announceRunEnded } = await import('../src/features/eventbase/eventbase-announcements.js');
+const { progressTracker } = await import('../src/shared/progress-tracker.js');
 const { askWhichChatCollection, startNewChatCollection } = await import('../src/features/eventbase/eventbase-chat-collections.js');
 const { emptyEventBaseCollection, loadEventWindows, setCollectionWindowSize } = await import('../src/features/eventbase/eventbase-store.js');
 const { windowFingerprint } = await import('../src/features/eventbase/eventbase-window-record-core.js');
@@ -273,6 +276,8 @@ describe('history upload', () => {
         expect(calls[1].messages.map(message => message.mes)).toEqual(['2000-04-30 10:00: later', 'hidden ending']);
         expect(calls[0].abortSignal).toBe(calls[1].abortSignal);
         expect(runEventBaseOnOpenChat).not.toHaveBeenCalled();
+        expect(announceRunEnded).toHaveBeenCalledExactlyOnceWith({ collectionId: 'in-use', eventsAdded: 4, windowsProcessed: 2 });
+        expect(announceRunEnded.mock.invocationCallOrder[0]).toBeGreaterThan(progressTracker.clearCancelHandler.mock.invocationCallOrder.at(-1));
     });
     it('refuses history without Story date or a collection in use', async () => {
         await loadHistory([file('old.jsonl', 'old', 'old story')]);
@@ -309,6 +314,7 @@ describe('history upload', () => {
         actionOn('stop').click();
         await vi.waitFor(() => expect(runState()).toContain('Stopped — saved 1'));
         expect(runEventBaseIngestion).toHaveBeenCalledOnce();
+        expect(announceRunEnded).toHaveBeenCalledExactlyOnceWith({ collectionId: 'in-use', eventsAdded: 1, windowsProcessed: 1 });
     });
     it('rejects the open chat as its own history', async () => {
         openContentVectorizer();

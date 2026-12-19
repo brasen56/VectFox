@@ -60,6 +60,7 @@ import {
     getVectorizationTip, hasReadWindows, loadEventWindows, prepareForFreshExtraction, readStoredEvents, setCollectionWindowSize,
 } from './eventbase-store.js';
 import { isHistoryEvent } from './eventbase-history-core.js';
+import { announceRunEnded } from './eventbase-announcements.js';
 import { groupHistoryFiles } from './history-backfill-core.js';
 import { isOrderedByStoryTime } from './story-time-core.js';
 import { readHiddenEntityNames } from './story-arc-entities.js';
@@ -501,6 +502,7 @@ async function readHistory(run) {
         toastr.error(message, 'EventBase');
     } finally {
         endRun(message);
+        announceRunEnded({ collectionId: collection.collectionId, eventsAdded: events, windowsProcessed: windows });
     }
 }
 

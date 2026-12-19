@@ -526,7 +526,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
      */
     const endRun = async () => {
         const eventIdsWithMovedLinks = await windowReplacement.moveLinksOffReplacedEvents();
-        announceRunEnded({ collectionId, eventsAdded: insertedEventIds.length, windowsProcessed });
+        announceRunEnded({ collectionId, eventsAdded: insertedEventIds.length, windowsProcessed, ...(historyId ? { historyId } : {}) });
         return eventIdsWithMovedLinks;
     };
     /** A run that fails ends as one stopped does (endRun); returns the error to throw. */

@@ -728,12 +728,7 @@ export async function stampAutoSyncMarker(registryKey, settings, options = {}) {
     const { collectionId } = parseRegistryKey(registryKey);
     let maxEnd = -1;
     try {
-        const { getBackend } = await import('../vector-backend/index.js');
-        const backendInstance = await getBackend(settings);
-        // Overfetch generously; per-chat EventBase collections are typically
-        // O(hundreds to low thousands) of events. listChunks is paged anyway.
-        const result = await backendInstance.listChunks(collectionId, settings, { limit: 10000 });
-        const items = Array.isArray(result?.items) ? result.items : [];
+        const items = await listWholeCollection(collectionId, settings);
         for (const it of items) {
             if (isHistoryEvent(it?.metadata)) continue;
             const end = it?.metadata?.source_window_end;
@@ -929,13 +924,22 @@ function _keepUnfinishedWindows(registryKey, shouldKeep) {
 }
 
 /**
- * Clears a collection's window record and its unfinished record, and forgets the windows its events showed, so its
- * next run reads every window again.
+ * Clears a collection's live window record and unfinished record, and forgets the windows its events showed, so its
+ * next live run reads every window again. History-owned records stay, including windows that produced no events.
  * @param {string} registryKey - The collection's registry key ("backend:id")
  */
 export function clearWindowCache(registryKey) {
     forgetEventWindows(registryKey);
-    writeEventBaseProgress(registryKey, { extractedWindows: undefined, isTrimmed: undefined, unfinishedWindows: undefined });
+    const progress = readEventBaseProgress(registryKey);
+    const historical = new Set(Object.values(progress.historyWindows ?? {}).flat());
+    const keepHistorical = windows => {
+        const kept = windows?.filter(fingerprint => historical.has(fingerprint));
+        return kept?.length ? kept : undefined;
+    };
+    writeEventBaseProgress(registryKey, {
+        extractedWindows: keepHistorical(progress.extractedWindows), isTrimmed: undefined,
+        unfinishedWindows: keepHistorical(progress.unfinishedWindows),
+    });
 }
 
 /**

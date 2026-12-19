@@ -100,6 +100,20 @@ describe('the order of events', () => {
 });
 
 describe('dates put right and filled in', () => {
+    it('fills historical dates from their own message neighbours, even after an out-of-order resume', () => {
+        const events = [
+            event('live', 90, '1500-09-01T12:00:00', { readAt: 1 }),
+            event('missing', 10, null, { history_id: 'january', readAt: 2 }),
+            event('after', 20, '1500-01-03T12:00:00', { history_id: 'january', readAt: 3 }),
+            event('before', 0, '1500-01-01T12:00:00', { history_id: 'january', readAt: 10 }),
+            event('other', 10, '1500-06-01T12:00:00', { history_id: 'june', readAt: 2 }),
+            event('no witnesses', 0, null, { history_id: 'undated', readAt: 20 }),
+        ];
+        expect(timeOf(events, 'missing')).toBe(at('1500-01-01T12:00:00'));
+        expect(timeOf(events.filter(item => item.event_id !== 'before'), 'missing')).toBe(at('1500-01-03T12:00:00'));
+        expect(timeOf(events, 'no witnesses')).toBeNull();
+    });
+
     it('puts right a year that slipped, its day and month fitting the events around it', () => {
         expect(timeOf(july({ 12: event('slip', 120, '1524-07-13T12:00:00', { readAt: 12 }) }), 'slip')).toBe(at('1500-07-13T12:00:00'));
         // Several in a row, which still see the story's own year on both sides.
