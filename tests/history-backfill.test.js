@@ -112,12 +112,18 @@ describe('history confirmation', () => {
         collection: { registryKey: 'qdrant:collection', collectionId: 'collection', name: 'In use' }, windowSize: 4,
         settings: { eventbase_timeline_source: 'story_time', eventbase_window_overlap: 1, generation_rate_limit_calls: 3, generation_rate_limit_interval: 30, ...settings },
     });
-    it('counts only unread windows, including the shorter tail, and describes Phase 3 honestly', async () => {
+    it('counts unread windows, including the shorter tail, and explains when linking runs', async () => {
         const lines = await plan({});
         expect(lines).toContainEqual({ text: 'Chats / messages / unread windows (one extraction call each)', name: '1 / 5 / 1' });
-        expect(lines.some(line => line.text.includes('not run by Phase 2'))).toBe(true);
+        expect(lines.some(line => line.text.includes('No links run automatically'))).toBe(true);
         expect(lines.some(line => line.name?.includes('current rate limit'))).toBe(true);
         expect(deleteVectorItems).not.toHaveBeenCalled();
+    });
+    it('includes resumed undecided history and thread starts in the automatic linking estimate', async () => {
+        state.events.push({ _hash: 4, eventbase: true, story_links: [] });
+        const lines = await plan({ story_arc_mode_enabled: true, vector_backend: 'qdrant' });
+        expect(lines.some(line => line.text.includes('After extraction, StoryArc links'))).toBe(true);
+        expect(lines.some(line => line.text.includes('1 pending history events and 1 thread starts'))).toBe(true);
     });
     it('refuses non-story ordering before reading the collection', async () => {
         await expect(plan({ eventbase_timeline_source: 'message' })).rejects.toThrow('Story date');

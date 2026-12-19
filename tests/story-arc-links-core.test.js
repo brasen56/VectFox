@@ -20,6 +20,7 @@ import {
     estimateStoryLinkPass,
     linkParallelCallsOf,
     inTimelineOrder,
+    historyLinkSteps,
     measureStoryLinkCoverage,
     mergeLinkCandidates,
     nearestByVector,
@@ -35,6 +36,23 @@ import {
 const event = (hash, start, extra = {}) => ({ _hash: hash, event_id: `id${hash}`, source_window_start: start, text: `[other] event ${hash}`, ...extra });
 const link = (hash, type = STORY_LINK_TYPE.CONTINUES, thread = 'a thread') => ({ event_id: `id${hash}`, type, thread });
 const hashes = (events) => events.map(item => item._hash);
+
+describe('historyLinkSteps', () => {
+    it('resumes selected histories only, snapshots all existing starts and preserves linked and unrelated undecided events', () => {
+        const events = [
+            event(1, 1, { history_id: 'old' }),
+            event(2, 2, { history_id: 'old', story_links: null }),
+            event(3, 3, { history_id: 'old', story_links: [] }),
+            event(4, 4, { story_links: [] }),
+            event(5, 5, { story_links: [link(3)] }),
+            event(6, 6), event(7, 7, { history_id: 'other' }),
+        ];
+        const steps = historyLinkSteps(events, ['old']);
+        expect(steps.map(step => hashes(step.toLink))).toEqual([[1, 2], [3, 4]]);
+        events[0].story_links = [];
+        expect(hashes(steps[1].toLink)).toEqual([3, 4]);
+    });
+});
 
 describe('inTimelineOrder', () => {
     it('sorts by timeline_sort_key, so events of one window keep their real order', () => {

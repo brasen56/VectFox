@@ -42,6 +42,8 @@ import {
     earlierEventsOf,
     estimateStoryLinkPass,
     inTimelineOrder,
+    historyLinkSteps,
+    isThreadStart,
     measureStoryLinkCoverage,
     mergeLinkCandidates,
     nearestByVector,
@@ -267,6 +269,7 @@ export async function describeStoryLinkPass(settings, parallelCalls = LINK_PARAL
         coverage,
         allEstimate: estimateStoryLinkPass(coverage.totalCount, price, parallelCalls),
         undecidedEstimate: estimateStoryLinkPass(coverage.totalCount - coverage.decidedCount, price, parallelCalls),
+        threadStartsEstimate: estimateStoryLinkPass(events.filter(isThreadStart).length, price, parallelCalls),
         model: settings.story_arc_link_model,
         orderWarning: linkOrderWarningOf(events, settings),
     };
@@ -301,22 +304,25 @@ export async function readStoryLinkCoverage(settings) {
  * @param {string} params.collectionId - The collection whose cost was shown
  * @param {object} params.settings
  * @param {boolean} params.shouldRelinkDecided - true redoes every event; false only those no pass has decided
+ * @param {boolean} [params.onlyThreadStarts] - Reconsider only decided empty links; requires Story date
  * @param {number} [params.parallelCalls] - Events decided at once, from the tab's Events at once
  * @returns {Promise<{decidedCount: number, failedCount: number, isStopped: boolean}>}
  */
-export async function runStoryLinkPass({ collectionId, settings, shouldRelinkDecided, parallelCalls = LINK_PARALLEL_CALLS_DEFAULT }) {
+export async function runStoryLinkPass({ collectionId, settings, shouldRelinkDecided, onlyThreadStarts = false, parallelCalls = LINK_PARALLEL_CALLS_DEFAULT }) {
+    if (onlyThreadStarts && !isOrderedByStoryTime(settings)) throw new Error('Choose Event order → Story date before deciding thread starts again.');
+    const title = onlyThreadStarts ? 'Deciding thread starts again' : 'Linking story events';
     const llmConnection = resolveStoryLinkLlmConfig(settings);
     if (!llmConnection.ok) throw new Error(llmConnection.problem ?? `StoryArc link model is not ready: ${llmConnection.reason}`);
 
     let isStopRequested = false;
-    progressTracker.show('Linking story events', 0, 'Events', { unitLabel: 'Events' });
+    progressTracker.show(title, 0, 'Events', { unitLabel: 'Events' });
     progressTracker.setCancelHandler(() => { isStopRequested = true; });
     progressTracker.updateProgress(0, 'Reading stored events and their vectors...');
     try {
         const events = await _readEventsWithVectors(collectionId, settings);
-        const toLink = shouldRelinkDecided ? events : events.filter(event => !Array.isArray(event.story_links));
+        const toLink = onlyThreadStarts ? events.filter(isThreadStart) : shouldRelinkDecided ? events : events.filter(event => !Array.isArray(event.story_links));
 
-        progressTracker.show('Linking story events', toLink.length, 'Events', { unitLabel: 'Events' });
+        progressTracker.show(title, toLink.length, 'Events', { unitLabel: 'Events' });
         progressTracker.setCancelHandler(() => { isStopRequested = true; });
 
         const { finishedCount, linkedCount, failedCount, droppedLinkCount, stopReason } = await _linkEvents({
@@ -448,6 +454,29 @@ export async function linkEventsReadAgain({ collectionId, newEventIds, eventIdsW
         { key: 'newEvents', toLink: events.filter(event => newIds.has(event.event_id)) },
         { key: 'movedLinks', toLink: events.filter(event => movedIds.has(event.event_id) && !newIds.has(event.event_id)) },
     ];
+    return _runLinkSteps({ collectionId, settings, shouldStop, stepTitles, events, steps, llmConnection });
+}
+
+/** Link selected histories' undecided events (including a resumed import), then reconsider existing thread starts.
+ * The caller owns completion and cancellation of the shared extraction/linking progress panel.
+ */
+export async function linkHistoryEvents({ collectionId, historyIds, settings, shouldStop }) {
+    if (!isOrderedByStoryTime(settings)) throw new Error('Choose Event order → Story date before linking history.');
+    const llmConnection = resolveStoryLinkLlmConfig(settings);
+    if (!llmConnection.ok) throw new Error(llmConnection.problem ?? `StoryArc link model is not ready: ${llmConnection.reason}`);
+    const events = await _readEventsWithVectors(collectionId, settings);
+    return _runLinkSteps({
+        collectionId, settings, shouldStop, events, llmConnection,
+        steps: historyLinkSteps(events, historyIds),
+        stepTitles: {
+            history: 'History, step 2 of 3: linking history events',
+            threadStarts: 'History, step 3 of 3: deciding thread starts again',
+        },
+    });
+}
+
+/** Shared visible steps for read-again and history, without completing the caller's progress panel. */
+async function _runLinkSteps({ collectionId, settings, shouldStop, stepTitles, events, steps, llmConnection }) {
     const tallies = {};
     let earlierStopReason = '';
     for (const { key, toLink } of steps) {

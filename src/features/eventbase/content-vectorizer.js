@@ -493,8 +493,22 @@ async function readHistory(run) {
             unfinished += countUnfinishedWindows(result);
             if (countUnfinishedWindows(result)) notifyUnfinishedWindows(result, 'Choose the same history files again to resume.');
         }
-        message = `${signal.aborted ? 'Stopped' : unfinished ? 'History incomplete' : 'History read'} — saved ${events} events from ${windows} windows. ${unfinished} unfinished. StoryArc links were not regenerated.`;
-        progressTracker.complete(!signal.aborted && !unfinished, message);
+        let linkMessage = 'StoryArc is off; use Regenerate links and Decide thread starts again after enabling it.';
+        let linksComplete = true;
+        if (!signal.aborted && !unfinished && settings.story_arc_mode_enabled && settings.vector_backend === 'qdrant') {
+            const { linkHistoryEvents } = await import('./story-arc-links.js');
+            const shouldStop = () => signal.aborted || getContext()?.chatId !== originChatId
+                || !isOrderedByStoryTime(settings) || collectionInUse(settings).collection?.registryKey !== collection.registryKey;
+            const tallies = await linkHistoryEvents({ collectionId: collection.collectionId,
+                historyIds: run.source.chats.map(chat => chat.historyId), settings, shouldStop });
+            linksComplete = !shouldStop() && Object.values(tallies).every(tally => !tally.stopReason && !tally.failedCount && tally.finishedCount === tally.total);
+            linkMessage = Object.entries(tallies).map(([key, tally]) => `${key === 'history' ? 'History links' : 'Thread starts'}: ${tally.finishedCount - tally.failedCount}/${tally.total} decided, ${tally.failedCount} failed${tally.stopReason ? ` (${tally.stopReason})` : ''}`).join('. ')
+                + (linksComplete ? '.' : '. Linking incomplete; choose the same files again to resume, or use the StoryArc buttons.');
+        } else if (signal.aborted || unfinished) {
+            linkMessage = 'StoryArc linking waits until extraction finishes. Choose the same files again to resume.';
+        }
+        message = `${signal.aborted ? 'Stopped' : unfinished ? 'History incomplete' : 'History read'} — saved ${events} events from ${windows} windows. ${unfinished} unfinished. ${linkMessage}`;
+        progressTracker.complete(!signal.aborted && !unfinished && linksComplete, message);
     } catch (error) {
         log.error('[EventBase] History backfill stopped:', error);
         message = `History stopped: ${error.message}. Saved events stay; choose the same files to resume.`;

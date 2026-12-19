@@ -1,6 +1,6 @@
 # EventBase history backfill: scope
 
-Status, 2026-12-18: Phases 1–2 implemented; Phases 3–4 remain proposals. The offline tools prepare the files (`npm run merge-archive-chats` and `npm run prune-archive-chats`, in `tools/archive-chats/`). It covers `port/upstream-4.1.13`.
+Status, 2026-12-19: Phases 1–3 implemented; Phase 4 remains optional. The offline tools prepare the files (`npm run merge-archive-chats` and `npm run prune-archive-chats`, in `tools/archive-chats/`). It covers `port/upstream-4.1.13`.
 
 ## The short version
 
@@ -99,10 +99,9 @@ The listing combines event provenance with window ownership, so a history with n
 action. `eventbaseProgress.historyFiles` keeps its first source filename for confirmation and collection export/import.
 
 Short final windows are enabled for both history and own-collection file reads, not live-chat or auto-sync reads.
-Automatic background StoryArc linking is deliberately deferred for history runs: Phase 3's visible linking and
-thread-start reconsideration are not included. Until then, use Regenerate links' undecided mode to link imported
-events; it does not reconsider already-decided thread starts. Export first and do not play or auto-sync during a run
-or removal. There is no cross-tab lock preventing another tab or extension from writing concurrently.
+History runs defer background linking to Phase 3's visible steps below. With StoryArc off, no links run automatically;
+after enabling it, use Regenerate links' undecided mode, then Decide thread starts again. Export first and do not play
+or auto-sync during a run or removal. There is no cross-tab lock preventing another tab or extension from writing concurrently.
 
 **Where:** Vectorize Content, source **A chat file**, with a new choice of where to read it:
 
@@ -136,6 +135,16 @@ With history chosen, several files can be picked at once.
 **Removing a history:** the Database Browser lists each history in a collection (its file, chat and event count) with **Remove**. That deletes the events with that `history_id` and drops links that pointed to them, as reading a stretch again does (`linksMovedToReplacements` with no replacement). It is the undo for a bad backfill, without Start over.
 
 ## Phase 3: StoryArc
+
+Implemented: after all selected chats finish extraction, StoryArc (when enabled on Qdrant) links the selected histories'
+undecided events, including events saved by an earlier stopped run, then reconsiders all already-decided thread starts.
+Both steps use the same progress panel and Stop control. The confirmation includes pending history events in its
+estimate. Existing non-empty links stay untouched; unrelated undecided events are left to Regenerate links.
+The thread-start list is captured before linking, so a newly decided history start is not decided twice in one run.
+Incomplete extraction leaves linking for Resume. Stopped or failed linking keeps saved decisions; choosing the same
+files again resumes undecided history and reconsiders the remaining starts. Starts still decided with no link can be
+reconsidered again on a retry. The standalone **Decide thread starts again** button shows its count, model and cost
+before running, requires Story date, and leaves linked and undecided events untouched.
 
 Links only point back in time. The history gets linked, but the events after it were decided before it existed, so a thread that began in the history would start again at the first event VectFox read. After the run, two steps on the same progress panel, as reading a stretch again has (`linkEventsReadAgain`):
 

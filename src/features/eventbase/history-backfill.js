@@ -14,7 +14,7 @@ import { writeStoredFields } from './eventbase-write-turns.js';
 import { historiesOf, historyRemovalPlan, withoutHistoryWindows } from './history-backfill-core.js';
 import { isOrderedByStoryTime } from './story-time-core.js';
 import { readStoryLanguage } from './story-language.js';
-import { estimateStoryLinkPass } from './story-arc-links-core.js';
+import { estimateStoryLinkPass, isThreadStart } from './story-arc-links-core.js';
 import { readLinkModelPrice } from './story-arc-links.js';
 
 /** Fail closed: a hashes-only backend cannot safely distinguish live events from history. */
@@ -86,8 +86,10 @@ export async function describeHistoryBackfill({ chats, collection, settings, win
         readLinkModelPrice(settings),
     ]);
     const maxEvents = windowCount * (settings.eventbase_max_events_per_window || 3);
-    const threadStarts = stored.filter(event => Array.isArray(event.story_links) && !event.story_links.length).length;
-    const links = estimateStoryLinkPass(maxEvents + threadStarts, linkPrice, 3);
+    const threadStarts = stored.filter(isThreadStart).length;
+    const historyIds = new Set(chats.map(chat => chat.historyId));
+    const pendingHistory = stored.filter(event => historyIds.has(event.history_id) && !Array.isArray(event.story_links)).length;
+    const links = estimateStoryLinkPass(maxEvents + pendingHistory + threadStarts, linkPrice, 3);
     const calls = Number(settings.generation_rate_limit_calls) || 0;
     const interval = Number(settings.generation_rate_limit_interval) || 60;
     const linkMinutes = calls > 1 ? Math.max(links.minutes, Math.ceil(links.eventCount / (calls - 1) * interval / 60)) : calls === 1 ? null : links.minutes;
@@ -101,8 +103,10 @@ export async function describeHistoryBackfill({ chats, collection, settings, win
         { text: `Reads whole chats at the collection’s window size (${windowSize}); Start from and End at do not limit history.` },
         { text: 'Messages already held (skipped when the whole window is read)', name: String(alreadyRead) },
         { text: 'Estimated extraction input cost; output, reasoning and embeddings are extra', name: money(price && tokensKnown ? inputTokens * price.input : null) },
-        { text: 'StoryArc linking is not run by Phase 2. Regenerate links can link undecided history afterwards. Re-deciding existing thread starts is Phase 3.' },
-        { text: `Future StoryArc pass, up to ${maxEvents} new events plus ${threadStarts} thread starts:`, name: `${money(links.costUsd)}; ${linkMinutes == null ? 'background links cannot run at a one-call rate limit' : `about ${linkMinutes} minutes at the current rate limit`}` },
+        { text: settings.story_arc_mode_enabled && settings.vector_backend === 'qdrant'
+            ? 'After extraction, StoryArc links undecided events of these histories, then decides existing thread starts again, on this progress panel. Existing non-empty links stay. Other undecided events wait for Regenerate links.'
+            : 'StoryArc is off or unavailable on this backend. No links run automatically; after enabling StoryArc, use Regenerate links, then Decide thread starts again.' },
+        { text: `StoryArc pass estimate, up to ${maxEvents} new events plus ${pendingHistory} pending history events and ${threadStarts} thread starts:`, name: `${money(links.costUsd)}; ${linkMinutes == null ? 'background links cannot run at a one-call rate limit' : `about ${linkMinutes} minutes at the current rate limit`}` },
         { text: 'Export the collection and its links first. Do not play, auto-sync, change chats or change settings during the run. Stop keeps saved events; choosing the files again resumes by message hashes.' },
         { text: 'Remove a history in the Database Browser to undo it. Start over keeps history.' },
     ];

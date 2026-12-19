@@ -88,8 +88,10 @@ function modeCard() {
             ])}
             <div class="vfx-control-row">
                 <button type="button" id="VectFox_story_arc_regenerate_links" class="vfx-btn vfx-btn-primary"><i class="fa-solid fa-link"></i><span>Regenerate links</span></button>
+                <button type="button" id="VectFox_story_arc_thread_starts" class="vfx-btn"><i class="fa-solid fa-link"></i><span>Decide thread starts again</span></button>
             </div>
             <div id="VectFox_story_arc_link_status"></div>
+            ${hint({ text: 'Thread starts reconsiders empty decisions, not links. Link undecided history first.' })}
             ${hint({ text: 'The Database Browser saves each chat\'s links to a file and puts them back.' })}
         </div>
     </section>`;

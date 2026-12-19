@@ -62,6 +62,18 @@ export const USABLE_DECIDED_SHARE = 0.9;
  */
 export const LINK_PARALLEL_CALLS_DEFAULT = 3;
 export const LINK_PARALLEL_CALLS_MAX = 8;
+
+/** A decided event with no backward link is the start of a thread, not an undecided event. */
+export const isThreadStart = event => Array.isArray(event.story_links) && event.story_links.length === 0;
+
+/** Snapshot both steps before linking, so a newly decided history start is not paid for twice. */
+export function historyLinkSteps(events, historyIds) {
+    const ids = new Set(historyIds);
+    return [
+        { key: 'history', toLink: events.filter(event => ids.has(event.history_id) && !Array.isArray(event.story_links)) },
+        { key: 'threadStarts', toLink: events.filter(isThreadStart) },
+    ];
+}
 /** Per event, measured on a 1,437-event pass with GPT-6 Luna at medium reasoning, from a browser on plain HTTP. */
 const LINK_INPUT_TOKENS_PER_EVENT = 1810;
 const LINK_OUTPUT_TOKENS_PER_EVENT = 320;

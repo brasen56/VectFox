@@ -41,6 +41,7 @@ describe('storyArcPageMarkup', () => {
         'VectFox_story_arc_link_provider',
         'VectFox_story_arc_link_model',
         'VectFox_story_arc_regenerate_links',
+        'VectFox_story_arc_thread_starts',
         'VectFox_story_arc_link_status',
         'VectFox_story_arc_link_pill',
         'VectFox_story_arc_debug',

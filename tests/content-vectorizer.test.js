@@ -133,6 +133,10 @@ vi.mock('../src/features/eventbase/eventbase-read-again.js', () => ({
     finishReadingAgain: vi.fn(async () => host.readAgainVerdict),
 }));
 vi.mock('../src/features/eventbase/history-backfill.js', () => ({ describeHistoryBackfill: vi.fn(async () => [{ text: 'History confirmation' }]) }));
+vi.mock('../src/features/eventbase/story-arc-links.js', () => ({ linkHistoryEvents: vi.fn(async () => ({
+    history: { total: 2, finishedCount: 2, failedCount: 0, stopReason: '' },
+    threadStarts: { total: 1, finishedCount: 1, failedCount: 0, stopReason: '' },
+})) }));
 vi.mock('../src/features/eventbase/eventbase-announcements.js', () => ({ announceHistoryBackfillEnded: vi.fn(), announceRunEnded: vi.fn() }));
 vi.mock('../src/shared/api-keys.js', () => ({ getOpenRouterApiKey: () => '' }));
 vi.mock('../src/shared/collection-ids.js', () => ({
@@ -161,6 +165,7 @@ const { runEventBaseOnOpenChat } = await import('../src/features/eventbase/event
 const { runEventBaseIngestion } = await import('../src/features/eventbase/eventbase-workflow.js');
 const { announceHistoryBackfillEnded, announceRunEnded } = await import('../src/features/eventbase/eventbase-announcements.js');
 const { progressTracker } = await import('../src/shared/progress-tracker.js');
+const { linkHistoryEvents } = await import('../src/features/eventbase/story-arc-links.js');
 const { askWhichChatCollection, startNewChatCollection } = await import('../src/features/eventbase/eventbase-chat-collections.js');
 const { emptyEventBaseCollection, loadEventWindows, setCollectionWindowSize } = await import('../src/features/eventbase/eventbase-store.js');
 const { windowFingerprint } = await import('../src/features/eventbase/eventbase-window-record-core.js');
@@ -281,6 +286,27 @@ describe('history upload', () => {
         expect(announceHistoryBackfillEnded.mock.invocationCallOrder[0]).toBeGreaterThan(progressTracker.clearCancelHandler.mock.invocationCallOrder.at(-1));
         expect(announceRunEnded).not.toHaveBeenCalled();
     });
+    it('links selected histories on the same run after extraction, even when windows were already read', async () => {
+        target();
+        host.root.vectfox.story_arc_mode_enabled = true;
+        host.root.vectfox.vector_backend = 'qdrant';
+        runEventBaseIngestion.mockResolvedValue({ eventsExtracted: 0, windowsProcessed: 0 });
+        await loadHistory([file('old.jsonl', 'old', '1999-01-01: story')]);
+        actionOn('resume').click();
+        await vi.waitFor(() => expect(runState()).toContain('Thread starts: 1/1 decided'));
+        expect(linkHistoryEvents).toHaveBeenCalledWith(expect.objectContaining({ collectionId: 'in-use', historyIds: ['old'] }));
+        expect(linkHistoryEvents.mock.invocationCallOrder[0]).toBeGreaterThan(runEventBaseIngestion.mock.invocationCallOrder[0]);
+        expect(progressTracker.complete).toHaveBeenCalledWith(true, expect.stringContaining('History links: 2/2 decided'));
+    });
+    it('reports an incomplete linking pass without claiming the backfill fully succeeded', async () => {
+        target();
+        Object.assign(host.root.vectfox, { story_arc_mode_enabled: true, vector_backend: 'qdrant' });
+        linkHistoryEvents.mockResolvedValueOnce({ history: { total: 2, finishedCount: 2, failedCount: 1, stopReason: '' } });
+        await loadHistory([file('old.jsonl', 'old', '1999-01-01: story')]);
+        actionOn('vectorize').click();
+        await vi.waitFor(() => expect(runState()).toContain('Linking incomplete'));
+        expect(progressTracker.complete).toHaveBeenCalledWith(false, expect.stringContaining('1 failed'));
+    });
     it('refuses history without Story date or a collection in use', async () => {
         await loadHistory([file('old.jsonl', 'old', 'old story')]);
         actionOn('vectorize').click();
@@ -317,6 +343,7 @@ describe('history upload', () => {
         await vi.waitFor(() => expect(runState()).toContain('Stopped — saved 1'));
         expect(runEventBaseIngestion).toHaveBeenCalledOnce();
         expect(announceHistoryBackfillEnded).toHaveBeenCalledExactlyOnceWith({ collectionId: 'in-use', eventsAdded: 1, windowsProcessed: 1 });
+        expect(linkHistoryEvents).not.toHaveBeenCalled();
         expect(announceRunEnded).not.toHaveBeenCalled();
     });
     it('rejects the open chat as its own history', async () => {

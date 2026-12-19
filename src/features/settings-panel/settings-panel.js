@@ -180,7 +180,11 @@ async function refreshStoryLinkStatus(settings) {
 }
 
 /** Show a link pass's cost, and run it if the player accepts, with as many events at once as the card's slider says. */
-async function _runStoryLinkButton(settings) {
+async function _runStoryLinkButton(settings, onlyThreadStarts = false) {
+    if (onlyThreadStarts && !isOrderedByStoryTime(settings)) {
+        toastr.warning('Choose Event order → Story date before deciding thread starts again.', 'VectFox StoryArc');
+        return;
+    }
     const parallelCalls = linkParallelCallsOf($('#VectFox_story_arc_link_parallel_calls').val());
     const pass = await describeStoryLinkPass(settings, parallelCalls);
     if (pass.noneInUse) {
@@ -191,7 +195,24 @@ async function _runStoryLinkButton(settings) {
         toastr.warning(pass.problem, 'VectFox StoryArc');
         return;
     }
-    const { collectionId, collectionName, coverage, allEstimate, undecidedEstimate, model, orderWarning } = pass;
+    const { collectionId, collectionName, coverage, allEstimate, undecidedEstimate, threadStartsEstimate, model, orderWarning } = pass;
+    if (onlyThreadStarts) {
+        if (!threadStartsEstimate.eventCount) {
+            toastr.info('There are no decided thread starts to reconsider.', 'VectFox StoryArc');
+            return;
+        }
+        const { confirmPopup } = await import('../../sillytavern/popup.js');
+        if (!await confirmPopup([
+            { text: 'Decide thread starts again?', name: collectionName },
+            { text: 'Only events already decided with no links are reconsidered. Events with links and undecided events stay unchanged. Link imported history with Regenerate links first.' },
+            { text: 'Link model:', name: model },
+            { text: 'Estimated cost and time:', name: linkEstimateText(threadStartsEstimate) },
+            ...(orderWarning ? [{ text: orderWarning }] : []),
+            { text: 'You can stop at any time. Saved decisions stay; running this again reconsiders any events still without links.' },
+        ], { okButton: 'Decide thread starts again' })) return;
+        await runStoryLinkPass({ collectionId, settings, onlyThreadStarts: true, parallelCalls });
+        return;
+    }
     const hasUndecided = undecidedEstimate.eventCount > 0;
     const hasDecided = coverage.decidedCount > 0;
     const { choicePopup } = await import('../../sillytavern/popup.js');
@@ -797,10 +818,10 @@ function bindSettingsEvents(settings, callbacks) {
 
     wireStoryArcPage(settings);
 
-    $('#VectFox_story_arc_regenerate_links').on('click', async function() {
-        const $button = $(this).prop('disabled', true);
+    $('#VectFox_story_arc_regenerate_links, #VectFox_story_arc_thread_starts').on('click', async function() {
+        const $button = $('#VectFox_story_arc_regenerate_links, #VectFox_story_arc_thread_starts').prop('disabled', true);
         try {
-            await _runStoryLinkButton(settings);
+            await _runStoryLinkButton(settings, this.id === 'VectFox_story_arc_thread_starts');
         } catch (err) {
             log.error('VectFox StoryArc: link pass failed:', err);
             toastr.error(`Link pass failed: ${err.message}`, 'VectFox StoryArc');

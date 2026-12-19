@@ -92,6 +92,7 @@ const {
     deleteStoryLinks,
     describeStoryLinkPass,
     linkEventsReadAgain,
+    linkHistoryEvents,
     linkNewStoryEvents,
     planStoryLinksDelete,
     planStoryLinksImport,
@@ -543,6 +544,80 @@ describe('linkNewStoryEvents', () => {
         listStoryEventsMock.mockRejectedValueOnce(new Error('boom'));
         await expect(run(['id1'])).resolves.toBeUndefined();
         expect(logWarnMock.mock.calls[1][1].message).toBe('boom');
+    });
+});
+
+describe('history linking', () => {
+    const historySettings = { ...settings, eventbase_timeline_source: 'story_time' };
+    const run = (shouldStop = () => false) => linkHistoryEvents({ collectionId: COLLECTION, historyIds: ['old'], settings: historySettings, shouldStop });
+    beforeEach(() => {
+        fetchPortableChunksMock.mockResolvedValue([
+            chunk(1, 900, { history_id: 'old', DateTime: '1999-01-01T10:00:00.000Z' }),
+            chunk(2, 901, { history_id: 'old', DateTime: '1999-02-01T10:00:00.000Z' }),
+            chunk(3, 1, { DateTime: '2000-01-01T10:00:00.000Z', story_links: [] }),
+            chunk(4, 2, { DateTime: '2000-02-01T10:00:00.000Z', story_links: [{ event_id: 'id3', type: 'continues' }] }),
+            chunk(5, 3, { DateTime: '2000-03-01T10:00:00.000Z' }),
+        ]);
+    });
+    it('links history before existing starts, never touching non-empty links or unrelated undecided events', async () => {
+        const tallies = await run();
+        expect(Object.keys(writtenLinks()).sort()).toEqual(['1', '2', '3']);
+        expect(tallies).toMatchObject({ history: { total: 2, finishedCount: 2 }, threadStarts: { total: 1, finishedCount: 1 } });
+        const calls = callLlmForJsonMock.mock.calls.map(([call]) => call.userMessage.split('NEW:'));
+        expect(calls).toHaveLength(2);
+        expect(calls[0][1]).toContain('event 2');
+        expect(calls[0][0]).toContain('event 1');
+        expect(calls[0][0]).not.toContain('event 3');
+        expect(calls[1][1]).toContain('event 3');
+        expect(calls[1][0]).toContain('event 1');
+        expect(calls[1][0]).toContain('event 2');
+        expect(progressMock.show.mock.calls.map(([title]) => title)).toEqual([
+            'History, step 2 of 3: linking history events', 'History, step 3 of 3: deciding thread starts again',
+        ]);
+        expect(progressMock.complete).not.toHaveBeenCalled();
+    });
+    it('writes nothing after Stop', async () => {
+        const result = await run(() => true);
+        expect(result.history.finishedCount).toBe(0);
+        expect(result.threadStarts.finishedCount).toBe(0);
+        expect(updateChunkMetadataMock).not.toHaveBeenCalled();
+    });
+    it('does not start reconsideration when an invalid model stops history linking', async () => {
+        callLlmForJsonMock.mockRejectedValue(Object.assign(new Error('bad model'), { code: 'invalid_model_config' }));
+        const result = await run();
+        expect(result.history.stopReason).toBe('bad model');
+        expect(result.threadStarts.finishedCount).toBe(0);
+    });
+    it('keeps completed history decisions on Stop and skips them as undecided on resume', async () => {
+        let stopped = false;
+        updateChunkMetadataMock.mockImplementation(async (_collection, hash, fields) => {
+            const chunks = await fetchPortableChunksMock();
+            Object.assign(chunks.find(item => item.hash === hash).metadata, fields);
+            stopped = true;
+        });
+        const first = await run(() => stopped);
+        expect(first.threadStarts.finishedCount).toBe(0);
+        expect(updateChunkMetadataMock).toHaveBeenCalledTimes(2);
+        const resumed = await run();
+        expect(resumed.history.total).toBe(0);
+        // Empty decisions may be reconsidered as starts, but are not linked as undecided twice.
+        expect(resumed.threadStarts.total).toBe(3);
+    });
+    it('leaves a failed history decision undecided for a later resume', async () => {
+        callLlmForJsonMock.mockRejectedValue(new Error('temporary failure'));
+        const result = await run();
+        expect(result.history.failedCount).toBe(1);
+        expect(writtenLinks()[2]).toBeUndefined();
+        expect(progressMock.addError).toHaveBeenCalledWith('Message 901: temporary failure');
+    });
+    it('the manual pass reconsiders only decided starts', async () => {
+        await runStoryLinkPass({ collectionId: COLLECTION, settings: historySettings, onlyThreadStarts: true });
+        expect(Object.keys(writtenLinks())).toEqual(['3']);
+    });
+    it('requires story order for manual reconsideration and history linking', async () => {
+        await expect(linkHistoryEvents({ collectionId: COLLECTION, historyIds: ['old'], settings, shouldStop: () => false })).rejects.toThrow('Story date');
+        await expect(runStoryLinkPass({ collectionId: COLLECTION, settings, onlyThreadStarts: true })).rejects.toThrow('Story date');
+        expect(fetchPortableChunksMock).not.toHaveBeenCalled();
     });
 });
 
