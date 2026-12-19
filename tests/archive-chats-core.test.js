@@ -1,6 +1,6 @@
 import {
     ILS_STORE_KEY, MERGE_MARK_KEY, alignCopies, createExportHashScanner, inlineSummaryOriginalsOf, mergeCopies,
-    mergedChatText, parseChatText, readByCollection, readCopy, storyTimesOf,
+    mergedChatText, parseChatText, readByCollection, readCopy, sharedBetweenGroups, storyTimesOf,
 } from '../tools/archive-chats/archive-chats-core.mjs';
 import { hashSourceMessage } from '../src/features/eventbase/eventbase-message-hash.js';
 
@@ -163,6 +163,22 @@ describe('the collection check', () => {
         const records = readCopy({ header: null, messages: [user('1'), message('2'), user('3'), message('4')] }, 'f').records;
         const known = new Set([records[0].key, records[1].key, records[3].key]);
         expect(readByCollection(records, known)).toEqual({ readCount: 3, runs: [{ start: 0, end: 2 }, { start: 3, end: 4 }], runCount: 2 });
+    });
+});
+
+describe('sharedBetweenGroups', () => {
+    const chat = (name, prefix, shared) => ({
+        name,
+        records: readCopy({ header: null, messages: [...shared.map(text => user(text)), ...Array.from({ length: 40 }, (_, k) => message(`${prefix} ${k}`))] }, name).records,
+    });
+
+    it('leaves out sessions that share only a template message or two', () => {
+        expect(sharedBetweenGroups([chat('a', 'A', ['[OOC: WRITEBACK]']), chat('b', 'B', ['[OOC: WRITEBACK]'])])).toEqual([]);
+    });
+
+    it('names two chats that share a stretch, as one chat under two IDs does', () => {
+        const stretch = Array.from({ length: 12 }, (_, k) => `shared ${k}`);
+        expect(sharedBetweenGroups([chat('a', 'A', stretch), chat('b', 'B', stretch)])).toEqual([{ a: 'a', b: 'b', shared: 12 }]);
     });
 });
 

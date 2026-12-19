@@ -460,10 +460,16 @@ export function readByCollection(records, collectionHashes) {
     return { readCount, runs: runs.slice(0, 10), runCount: runs.length };
 }
 
+/** The fewest messages two chats must share to be one chat under two IDs, and the share of the smaller one. */
+const SHARED_STRETCH_MIN = 10;
+const SHARED_STRETCH_SHARE = 0.05;
+
 /**
- * How many messages two merged chats share, for groups that may be one chat under two IDs.
+ * Pairs of merged chats that share a stretch of messages, as one chat under two IDs does. Separate sessions of one
+ * story share a few messages, a template such as a bare "[OOC: WRITEBACK]" or a greeting, which do not count.
  * @param {Array<{name: string, records: object[]}>} groups
- * @returns {Array<{a: string, b: string, shared: number}>} only pairs that share any
+ * @returns {Array<{a: string, b: string, shared: number}>} only pairs that share at least SHARED_STRETCH_MIN messages
+ *   and SHARED_STRETCH_SHARE of the smaller chat
  */
 export function sharedBetweenGroups(groups) {
     const keySets = groups.map(group => new Set(group.records.map(record => record.key)));
@@ -472,7 +478,8 @@ export function sharedBetweenGroups(groups) {
         for (let y = x + 1; y < groups.length; y++) {
             let count = 0;
             for (const key of keySets[x]) if (keySets[y].has(key)) count++;
-            if (count) shared.push({ a: groups[x].name, b: groups[y].name, shared: count });
+            const smaller = Math.min(keySets[x].size, keySets[y].size);
+            if (count >= Math.max(SHARED_STRETCH_MIN, smaller * SHARED_STRETCH_SHARE)) shared.push({ a: groups[x].name, b: groups[y].name, shared: count });
         }
     }
     return shared;
@@ -488,9 +495,19 @@ export function sharedBetweenGroups(groups) {
  */
 export function mergedChatText(header, records, { files, mergedAt }) {
     const { [ILS_STORE_KEY]: _store, ...chatMetadata } = header?.chat_metadata ?? {};
-    const outHeader = {
-        ...(header ?? {}),
-        chat_metadata: { ...chatMetadata, [MERGE_MARK_KEY]: { files, merged_at: mergedAt, message_count: records.length } },
-    };
-    return `${[outHeader, ...records.map(record => record.message)].map(line => JSON.stringify(line)).join('\n')}\n`;
+    return chatFileText({ ...(header ?? {}), chat_metadata: chatMetadata }, records.map(record => record.message), {
+        key: MERGE_MARK_KEY, value: { files, merged_at: mergedAt, message_count: records.length },
+    });
+}
+
+/**
+ * A SillyTavern .jsonl: the header, with a mark in its chat metadata, then each message on its own line.
+ * @param {object|null} header
+ * @param {object[]} messages
+ * @param {{key: string, value: object}} mark
+ * @returns {string}
+ */
+export function chatFileText(header, messages, { key, value }) {
+    const outHeader = { ...(header ?? {}), chat_metadata: { ...(header?.chat_metadata ?? {}), [key]: value } };
+    return `${[outHeader, ...messages].map(line => JSON.stringify(line)).join('\n')}\n`;
 }

@@ -13,6 +13,7 @@
     "check:profile-request-signal": "node tools/check-profile-request-signal.mjs",
     "capture-endpoint": "node tools/capture-endpoint.mjs",
     "merge-archive-chats": "node tools/archive-chats/merge-archive-chats.mjs",
+    "prune-archive-chats": "node tools/archive-chats/prune-archive-chats.mjs",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:ui": "vitest --ui",

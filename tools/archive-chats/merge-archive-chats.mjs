@@ -18,18 +18,19 @@
  * Options:
  *   --out <folder>         Where the merged files and the report go
  *   --collection <file>    A VectFox collection export (Database Browser): count the messages it already read
- *   --one-group            Merge every file as copies of one chat, whatever their IDs
+ *   --one-group            Merge every file as copies of one chat, whatever their IDs. Only for copies whose ID
+ *                          changed: separate sessions of one story are not copies, and merging them as copies
+ *                          settles them as versions of each other, which leaves messages out
  *   --report-only          Write the report, no merged files
  */
 
-import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, extname, join, resolve } from 'node:path';
+import { createReadStream, mkdirSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import {
-    MERGE_MARK_KEY, createExportHashScanner, mergeCopies, mergedChatText, parseChatText, readByCollection, readCopy,
+    MERGE_MARK_KEY, createExportHashScanner, mergeCopies, mergedChatText, readByCollection, readCopy,
     sharedBetweenGroups, storyTimesOf,
 } from './archive-chats-core.mjs';
-
-const CHAT_EXTENSIONS = new Set(['.jsonl', '.json']);
+import { chatFilesOf, freePath, readChatFile, safeName } from './archive-files.mjs';
 
 function parseArguments(argv) {
     const options = { inputs: [], out: null, collection: null, isOneGroup: false, isReportOnly: false };
@@ -46,34 +47,6 @@ function parseArguments(argv) {
     return options;
 }
 
-/** The chat files an argument names: a file, every chat file in a folder, or those a * or ? matches in its folder. */
-function filesOf(argument) {
-    if (/[*?]/.test(basename(argument))) {
-        const folder = dirname(argument);
-        const pattern = new RegExp(`^${basename(argument).replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`, 'i');
-        return readdirSync(folder).filter(name => pattern.test(name)).map(name => join(folder, name));
-    }
-    if (!existsSync(argument)) throw new Error(`No such file or folder: ${argument}`);
-    if (statSync(argument).isDirectory()) {
-        return readdirSync(argument)
-            .filter(name => CHAT_EXTENSIONS.has(extname(name).toLowerCase()))
-            .map(name => join(argument, name))
-            .filter(path => statSync(path).isFile());
-    }
-    return [argument];
-}
-
-/** A path beside the one asked for when that one is taken: "name (2).ext", and so on. */
-function freePath(path) {
-    if (!existsSync(path)) return path;
-    const extension = extname(path);
-    const stem = path.slice(0, path.length - extension.length);
-    for (let n = 2; ; n++) {
-        const candidate = `${stem} (${n})${extension}`;
-        if (!existsSync(candidate)) return candidate;
-    }
-}
-
 /**
  * The character a copy is with: its header's, unless SillyTavern wrote "unused" there, else the name most of its AI
  * replies carry, as a summary message may carry another.
@@ -85,8 +58,6 @@ function characterOf(copy) {
     for (const { message } of copy.records) if (!message.is_user && message.name) counts.set(message.name, (counts.get(message.name) ?? 0) + 1);
     return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'chat';
 }
-
-const safeName = text => String(text || 'chat').replace(/[<>:"/\\|?*]/g, '_').trim().slice(0, 60) || 'chat';
 
 async function readCollectionHashes(path) {
     const scanner = createExportHashScanner();
@@ -101,7 +72,7 @@ function readInputs(paths) {
         const name = basename(path);
         let chat;
         try {
-            chat = parseChatText(readFileSync(path, 'utf8'), extname(path).slice(1).toLowerCase());
+            chat = readChatFile(path);
         } catch (error) {
             skipped.push({ file: name, reason: `does not parse: ${error.message}` });
             continue;
@@ -166,7 +137,7 @@ async function main() {
         process.stdout.write('Usage: node tools/archive-chats/merge-archive-chats.mjs <files or folders> [--out <folder>] [--collection <export.json>] [--one-group] [--report-only]\n');
         return;
     }
-    const paths = [...new Set(options.inputs.flatMap(filesOf).map(path => resolve(path)))];
+    const paths = [...new Set(options.inputs.flatMap(chatFilesOf).map(path => resolve(path)))];
     if (!paths.length) throw new Error('No chat files found.');
     const outFolder = resolve(options.out ?? dirname(paths[0]));
     mkdirSync(outFolder, { recursive: true });
