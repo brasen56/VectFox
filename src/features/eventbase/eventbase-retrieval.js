@@ -155,7 +155,7 @@ function _jsFinalScore(meta, weights, chatLength, anchorText, anchorAmount) {
 async function _runOneLiveQuery({
     colId, queryText, queryVector, topK, ebSettings, settings,
     useNativeRerank, rerankParams, compareMode, comparisonLog,
-    chatLength, anchorText, anchorBoostAmount, rerankWeights, signal,
+    chatLength, anchorText, anchorBoostAmount, rerankWeights, signal, storyOrder, skipContextDedup,
 }) {
     // Decide if native rerank is feasible for this specific collection. Even
     // when the global flag is on, an archive collection routed through Vectra
@@ -186,26 +186,41 @@ async function _runOneLiveQuery({
                 // The re-rank's formula score holds no similarity, so a threshold above 0
                 // reads each event's from a plain search beside it, as wide as the re-rank's
                 // similarity leg. A failed search fails this path into the plain one below.
-                const prefetchLimit = topK * 4;
                 const threshold = ebSettings.score_threshold;
-                const similaritySearch = threshold > 0
-                    ? backend.queryCollection(colId, queryText, prefetchLimit, ebSettings, queryVector, { signal }).catch(error => ({ searchError: error }))
-                    : null;
-
-                const { hashes, metadata } = await backend.hybridQueryWithRerank(
-                    colId, queryText, topK, ebSettings, rerankParams, { prefetchLimit }, queryVector, { signal }
-                );
-                const nativeMs = (performance.now() - tStart).toFixed(1);
-                let nativeResults = (hashes || []).map((h, i) => ({
-                    ...(metadata[i] || {}),
-                    _hash: h,
-                    _rerankApplied: !!metadata[i]?.rerankApplied,
-                }));
-                if (similaritySearch) {
-                    const similarity = await similaritySearch;
-                    if (similarity.searchError) throw similarity.searchError;
-                    nativeResults = keepRerankedEventsAtThreshold(nativeResults, similarity, threshold);
+                let limit = topK;
+                let nativeResults;
+                while (true) {
+                    signal?.throwIfAborted();
+                    const prefetchLimit = limit * 4;
+                    const similaritySearch = threshold > 0
+                        ? backend.queryCollection(colId, queryText, prefetchLimit, ebSettings, queryVector, { signal }).catch(error => ({ searchError: error }))
+                        : null;
+                    const { hashes, metadata } = await backend.hybridQueryWithRerank(
+                        colId, queryText, limit, ebSettings, rerankParams, { prefetchLimit }, queryVector, { signal }
+                    );
+                    nativeResults = (hashes || []).map((h, i) => ({
+                        ...(metadata[i] || {}),
+                        _hash: h,
+                        _rerankApplied: !!metadata[i]?.rerankApplied,
+                    }));
+                    if (similaritySearch) {
+                        const similarity = await similaritySearch;
+                        if (similarity.searchError) throw similarity.searchError;
+                        nativeResults = keepRerankedEventsAtThreshold(nativeResults, similarity, threshold);
+                    }
+                    const order = storyOrder ? await storyOrder.ready : null;
+                    const placed = nativeResults.map(event => {
+                        const framed = { ...event, _sortFrame: colId };
+                        return order?.place(framed) ?? framed;
+                    });
+                    const eligible = removeEventsVisibleInContext(placed, { chatLength, settings, skipContextDedup, order });
+                    // Visibility is history-aware and may need story numbering, so it runs here rather than
+                    // in the plugin. Widen BOTH limits until enough eligible hits arrive or the search is
+                    // exhausted; fixed prefetch alone leaves older hits outside the outer formula limit.
+                    if (eligible.length >= topK || eligible.length === placed.length || (hashes?.length ?? 0) < limit) break;
+                    limit *= 2;
                 }
+                const nativeMs = (performance.now() - tStart).toFixed(1);
 
                 if (compareMode) {
                     try {
@@ -457,10 +472,11 @@ export function removeEventsVisibleInContext(events, { chatLength, settings, ski
     }
     if (skipContextDedup) return events;
     return events.filter(e => {
-        if (!order && isHistoryEvent(e)) return true;
+        const storyLength = order?.lengthOf(e);
+        if (storyLength == null && isHistoryEvent(e)) return true;
         // Filter here, including native-reranked hits: the server's message-number
         // filter cannot distinguish a history's numbers from the live chat's.
-        const visibleThreshold = (order?.lengthOf(e) ?? chatLength) - dedupDepth;
+        const visibleThreshold = (storyLength ?? chatLength) - dedupDepth;
         const windowEnd = e.source_window_end ?? -1;
         const inRecentContext = windowEnd >= visibleThreshold;
         if (inRecentContext) {
@@ -742,6 +758,8 @@ export async function retrieveEvents({ searchText, keywordQuery, chatLength, set
                         anchorBoostAmount: _resolveAnchorBoostAmount(settings),
                         rerankWeights,
                         signal,
+                        storyOrder,
+                        skipContextDedup,
                     })))
                     .then(evts => _tagFrame(evts, colId)));
             }

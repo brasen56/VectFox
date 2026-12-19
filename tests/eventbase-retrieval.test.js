@@ -170,6 +170,15 @@ describe('history visibility', () => {
         expect(removeEventsVisibleInContext([history], { chatLength: 100, settings, order: { lengthOf: () => 100 } })).toEqual([]);
         expect(removeEventsVisibleInContext([history], { chatLength: 100, settings, order: { lengthOf: () => 200 } })).toEqual([history]);
     });
+
+    it.each(['not-read', 'no-dates', 'story-time'])('keeps history without numbering for its own collection (%s)', outcome => {
+        const oldHistory = makeEvent(950, { history_id: 'old-chat', _sortFrame: 'old' });
+        const order = { outcome, sceneSpan: null, lengthOf: event => event._sortFrame === 'numbered' ? 1000 : undefined };
+        expect(removeEventsVisibleInContext([live, oldHistory], { chatLength: 100, settings, order })).toEqual([oldHistory]);
+        const dated = { ...oldHistory, DateTime: '2000-01-01T12:00:00.000Z' };
+        const time = Date.parse(dated.DateTime);
+        expect(removeEventsVisibleInContext([dated], { chatLength: 100, settings, order: { ...order, sceneSpan: { from: time, to: time } } })).toEqual([]);
+    });
 });
 
 describe('retrieveEvents', () => {
@@ -569,6 +578,58 @@ describe('retrieveEvents: events ordered by story date', () => {
         expect(idsOf(await search({ deduplication_depth: 0 }, { storyOrder: scene }))).toHaveLength(3);
         // With no time stamp in the messages, another chat's numbers say nothing of what they cover.
         expect(idsOf(await search({ deduplication_depth: 20 }, { storyOrder: orderOf(), skipContextDedup: true }))).toHaveLength(3);
+    });
+});
+
+describe('retrieveEvents: native visibility replenishment', () => {
+    afterEach(() => { vi.mocked(getBackend).mockResolvedValue(null); });
+
+    it.each(['message numbers', 'without history', 'failed story listing', 'scene time'])('retrieves older hits below visible native results using %s', async mode => {
+        const visible = Array.from({ length: 20 }, (_, i) => makeEvent(100 + i, { score: 0.9, DateTime: '2000-01-01T12:00:00.000Z' }));
+        const older = makeEvent(1, { score: 0.8, DateTime: '1999-01-01T12:00:00.000Z' });
+        const history = makeEvent(950, { score: 0.7, history_id: 'old-chat', DateTime: '1998-01-01T12:00:00.000Z' });
+        const hits = mode === 'without history' ? [...visible, older] : [...visible, older, history];
+        const backend = {
+            hybridQueryWithRerank: vi.fn(async (_id, _text, limit) => {
+                const metadata = hits.slice(0, limit).map(event => ({ ...event, rerankApplied: true }));
+                return { hashes: metadata.map(event => event.event_id), metadata };
+            }),
+        };
+        vi.mocked(getBackend).mockResolvedValue(backend);
+        const time = Date.parse(visible[0].DateTime);
+        const storyOrder = ['message numbers', 'without history'].includes(mode) ? null : { ready: Promise.resolve({
+            place: event => event, lengthOf: () => undefined, outcome: 'not-read',
+            sceneSpan: mode === 'scene time' ? { from: time, to: time } : null,
+        }) };
+
+        const result = await retrieveEvents({
+            searchText: 'the duel', chatLength: 100, liveCollectionIds: ['qdrant:col_a'], storyOrder,
+            settings: { ...baseSettings, vector_backend: 'qdrant', eventbase_native_rerank: true, eventbase_retrieval_top_k: 2, deduplication_depth: 10 },
+        });
+
+        expect(result.events.map(event => event.event_id)).toEqual(mode === 'without history' ? ['evt_1'] : ['evt_1', 'evt_950']);
+        const limits = backend.hybridQueryWithRerank.mock.calls.map(call => call[2]);
+        expect(limits[0]).toBe(4);
+        expect(limits.at(-1)).toBeGreaterThan(20);
+        expect(getQueryVectorMock).toHaveBeenCalledTimes(1);
+        expect(backend.hybridQueryWithRerank.mock.calls.every(call => call[6] === backend.hybridQueryWithRerank.mock.calls[0][6])).toBe(true);
+    });
+
+    it.each([
+        { deduplication_depth: 0 },
+        { deduplication_depth: 10, skipContextDedup: true },
+        { deduplication_depth: 10 },
+    ])('stops when visibility is skipped or the results are exhausted: %j', async ({ skipContextDedup = false, ...settings }) => {
+        const hits = [95, 96, 97, 98].map(i => makeEvent(i, { rerankApplied: true }));
+        const backend = { hybridQueryWithRerank: vi.fn(async (_id, _text, limit) => ({ hashes: hits.slice(0, limit).map(event => event.event_id), metadata: hits.slice(0, limit) })) };
+        vi.mocked(getBackend).mockResolvedValue(backend);
+        const result = await retrieveEvents({
+            searchText: 'the duel', chatLength: 100, liveCollectionIds: ['qdrant:col_a'], skipContextDedup,
+            settings: { ...baseSettings, vector_backend: 'qdrant', eventbase_native_rerank: true, eventbase_retrieval_top_k: 2, ...settings },
+        });
+        const filtering = settings.deduplication_depth > 0 && !skipContextDedup;
+        expect(result.events).toHaveLength(filtering ? 0 : 2);
+        expect(backend.hybridQueryWithRerank.mock.calls.map(call => call[2])).toEqual(filtering ? [4, 8] : [4]);
     });
 });
 
