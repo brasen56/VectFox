@@ -850,6 +850,14 @@ function eventBaseProgressOfFile(value) {
     if (isMessageCount(value.vectorizationTip)) progress.vectorizationTip = value.vectorizationTip;
     if (isWindowFingerprintList(value.extractedWindows)) progress.extractedWindows = [...value.extractedWindows];
     if (isWindowFingerprintList(value.unfinishedWindows) && value.unfinishedWindows.length) progress.unfinishedWindows = [...value.unfinishedWindows];
+    if (value.historyWindows && typeof value.historyWindows === 'object' && !Array.isArray(value.historyWindows)) {
+        const entries = Object.entries(value.historyWindows).filter(([id, windows]) => id && isWindowFingerprintList(windows));
+        if (entries.length) progress.historyWindows = Object.fromEntries(entries.map(([id, windows]) => [id, [...windows]]));
+    }
+    if (value.historyFiles && typeof value.historyFiles === 'object' && !Array.isArray(value.historyFiles)) {
+        const entries = Object.entries(value.historyFiles).filter(([id, file]) => Object.hasOwn(progress.historyWindows ?? {}, id) && typeof file === 'string');
+        if (entries.length) progress.historyFiles = Object.fromEntries(entries);
+    }
     if (isMessageCount(value.autoSyncStartMarker)) progress.autoSyncStartMarker = value.autoSyncStartMarker;
     if (isMessageCount(value.autoSyncRecheckFrom) && value.autoSyncRecheckFrom === progress.autoSyncStartMarker) {
         progress.autoSyncRecheckFrom = value.autoSyncRecheckFrom;

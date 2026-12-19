@@ -1,6 +1,6 @@
 # EventBase history backfill: scope
 
-Status, 2026-12-18: Phase 1 reader safeguards implemented; Phases 2–4 remain proposals. The offline tools prepare the files (`npm run merge-archive-chats` and `npm run prune-archive-chats`, in `tools/archive-chats/`). It covers `port/upstream-4.1.13`.
+Status, 2026-12-18: Phases 1–2 implemented; Phases 3–4 remain proposals. The offline tools prepare the files (`npm run merge-archive-chats` and `npm run prune-archive-chats`, in `tools/archive-chats/`). It covers `port/upstream-4.1.13`.
 
 ## The short version
 
@@ -58,8 +58,8 @@ that stays. Start over requires readable event payloads and stops without deleti
 Auto-sync's marker scan and a fork's inherited tip also ignore history positions; a fork still inherits history hashes.
 Native re-ranking leaves visible-context filtering to JavaScript so a server-side live-message range cannot hide history.
 The ingestion API accepts `historyId` and `historyFile`, stamps provenance on events and replacement windows, skips the
-live-tip fallback and never raises the live tip for a history run. There is no history-upload UI yet; Phase 2 must add
-the Story date prerequisite before exposing a backfill run.
+live-tip fallback and never raises the live tip for a history run. Phase 2 now supplies the history-upload UI and
+requires Story date before exposing a backfill run.
 
 A history event carries `history_id` (see "Decisions needed"), and its message numbers count within its own old chat. Each of these compares numbers today:
 
@@ -81,6 +81,28 @@ The backfill also refuses to run unless Event order is Story date. Without it, e
 Every change here is in a pure `-core` file, or has one beside it, so each gets a unit test with history and live events mixed.
 
 ## Phase 2: the backfill run
+
+Implemented: choose **A chat file → This chat’s history** in Vectorize Content, then pick or drop several files.
+Vectorize and Resume both confirm and resume by message hashes; neither resets the collection's live progress.
+The run reads whole uploaded chats (the Start/End controls do not limit history), using the collection's window size.
+The confirmation names each chat and its first file, counts messages and unread windows, shows an indicative extraction
+input cost where available, and estimates the future StoryArc pass at the current generation rate limit. Output,
+reasoning and embedding costs are additional. Chats with no readable story timestamp run last in filename order,
+with a warning. Archived placeholders must be restored before importing; summary sources receive each file's metadata.
+
+The Database Browser lists histories beneath each EventBase collection on the current backend, independently of
+StoryArc being enabled. **Remove** confirms the history's file, ID and event count, drops incoming links before
+deleting, verifies deletion, and forgets that history's window records so it can be imported again. Payloads must be
+readable; hashes-only listings fail closed. Window ownership (`eventbaseProgress.historyWindows`) also covers empty
+and failed windows and survives collection export/import; other histories and the live tip/auto-sync marker stay.
+The listing combines event provenance with window ownership, so a history with no saved events still has a Remove
+action. `eventbaseProgress.historyFiles` keeps its first source filename for confirmation and collection export/import.
+
+Short final windows are enabled for both history and own-collection file reads, not live-chat or auto-sync reads.
+Automatic background StoryArc linking is deliberately deferred for history runs: Phase 3's visible linking and
+thread-start reconsideration are not included. Until then, use Regenerate links' undecided mode to link imported
+events; it does not reconsider already-decided thread starts. Export first and do not play or auto-sync during a run
+or removal. There is no cross-tab lock preventing another tab or extension from writing concurrently.
 
 **Where:** Vectorize Content, source **A chat file**, with a new choice of where to read it:
 

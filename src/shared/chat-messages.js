@@ -71,8 +71,9 @@ export function storyMessages() {
  * for as the messages it stands for, asked with the open chat's metadata, and only the messages that take a place.
  * What `chat.placeholdersOf()` in the public API makes placeholders of.
  * @param {object[]} messages - Oldest first
+ * @param {object} [chatMetadata] - The source file's metadata for uploads; defaults to the open chat's
  * @returns {object[]}
  */
-export function storyMessagesOf(messages) {
-    return storyOrderOf(messages, { chatMetadata: getContext()?.chatMetadata ?? {}, askSources, onProblem: sayProblemOnce }).messages;
+export function storyMessagesOf(messages, chatMetadata = getContext()?.chatMetadata ?? {}) {
+    return storyOrderOf(messages, { chatMetadata, askSources, onProblem: sayProblemOnce }).messages;
 }

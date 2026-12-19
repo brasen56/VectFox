@@ -69,6 +69,9 @@ import {
   planStoryLinksDelete,
   planStoryLinksImport,
   readCollectionLinkCoverage,
+  readCollectionHistories,
+  removeCollectionHistory,
+  isVectorizeRunGoingOn,
   writeImportedStoryLinks,
 } from "../eventbase/index.js";
 import {
@@ -137,6 +140,7 @@ import {
   searchResultsMarkup,
   searchRunningMarkup,
   storyLinksRowMarkup,
+  historyRowsMarkup,
 } from "./database-browser-markup.js";
 
 const DEFAULT_FILTERS = Object.freeze({
@@ -164,6 +168,7 @@ const browserState = {
   storyLinkCoverage: new Map(),
   // Each read's count in words, once it is in, so a redraw shows it at once
   storyLinkDescriptions: new Map(),
+  histories: new Map(),
   // LoreBase's rows, each book's keys and vectors (loreBaseStorageRows), as last read, and why the last read failed
   loreBaseRows: [],
   loreBaseProblem: null,
@@ -241,6 +246,7 @@ function resetBrowserState() {
   browserState.availableKeywords = null;
   browserState.storyLinkCoverage.clear();
   browserState.storyLinkDescriptions.clear();
+  browserState.histories.clear();
   browserState.loreBaseRows = [];
   browserState.loreBaseProblem = null;
   browserState.isShowingLeftovers = false;
@@ -304,6 +310,9 @@ function bindBrowserEvents(root) {
   });
   $root.on("click", "[data-collection-action]", function () {
     void runCollectionAction(this.dataset.collectionAction, this.dataset.collectionKey);
+  });
+  $root.on("click", "[data-history-remove]", function () {
+    void removeHistoryOfRow(this.dataset.historyCollection, this.dataset.historyRemove, this);
   });
   $root.on("click", "[data-lorebase-action]", function () {
     void runLoreBaseAction(this.dataset.lorebaseAction, this.dataset.lorebaseRow);
@@ -631,6 +640,7 @@ async function refreshCollections(withScan = false) {
   try {
     browserState.storyLinkCoverage.clear();
     browserState.storyLinkDescriptions.clear();
+    browserState.histories.clear();
     const allCollections = await loadAllCollections(browserState.settings, withScan);
     browserState.collections = _filterCollectionsByCurrentPersona(allCollections);
     await loadLoreBaseRows();
@@ -878,6 +888,7 @@ function renderCollections() {
     loreBaseProblem ? loreBaseProblemMarkup(loreBaseProblem) : "",
   ].join(""));
   if (shown.length) fillStoryLinkRows().catch((err) => log.warn("VectFox: Could not fill in the StoryArc links rows:", err));
+  if (shown.length) void fillHistoryRows();
 }
 
 /**
@@ -904,6 +915,9 @@ function collectionRowView(collection, isActiveByKey) {
     hasMultipleModels,
     activeHereLine: activeHereLine(collection, isActiveByKey),
     canCompact: canCompactCollection(collection),
+    canManageHistory: collection.backend === browserState.settings?.vector_backend
+      && (String(collection.id).startsWith(COLLECTION_PREFIXES.VECTFOX_EVENTBASE)
+        || String(collection.id).startsWith(COLLECTION_PREFIXES.VECTFOX_ARCHIVE_EVENT)),
     hasStoryLinks: hasStoryLinksRow(collection),
     storyLinksDescription: browserState.storyLinkDescriptions.get(key) ?? "",
   };
@@ -915,6 +929,51 @@ function collectionRowView(collection, isActiveByKey) {
  * @param {object} collection
  * @returns {string}
  */
+async function fillHistoryRows() {
+  for (const row of $("[data-history-rows]").toArray()) {
+    const key = row.dataset.historyRows;
+    const collection = findCollectionByKey(key);
+    if (!collection) continue;
+    try {
+      if (!browserState.histories.has(key)) browserState.histories.set(key, readCollectionHistories(collection.id, browserState.settings));
+      const histories = await browserState.histories.get(key);
+      $(row).html(historyRowsMarkup(key, histories));
+    } catch (error) {
+      browserState.histories.delete(key);
+      $(row).text(`Could not read histories: ${error.message}`);
+      log.warn("VectFox: Could not list collection histories:", error);
+    }
+  }
+}
+
+async function removeHistoryOfRow(key, historyId, button) {
+  const collection = findCollectionByKey(key);
+  if (!collection || button.disabled) return;
+  if (isVectorizeRunGoingOn()) return toastr.warning("Stop the vectorization run before removing history.", "EventBase");
+  button.disabled = true;
+  try {
+    const histories = await readCollectionHistories(collection.id, browserState.settings);
+    const history = histories.find(each => each.historyId === historyId);
+    if (!history) return;
+    if (!await confirmPopup([
+      { text: "Remove this history from:", name: collection.name },
+      { text: "File", name: history.historyFile },
+      { text: "Chat", name: historyId },
+      { text: "Events removed", name: String(history.eventCount) },
+      { text: "Links pointing to these events are removed too. Live events and other histories stay. Export the collection and links first; do not play or auto-sync during removal." },
+    ], { okButton: "Remove history", isDestructive: true })) return;
+    if (isVectorizeRunGoingOn()) throw new Error("A vectorization started. Stop it before removing history.");
+    const count = await removeCollectionHistory(collection.id, historyId, browserState.settings);
+    toastr.success(`Removed ${count} history events.`, "EventBase");
+    await refreshCollections();
+  } catch (error) {
+    log.error("VectFox: History removal failed:", error);
+    toastr.error(`History removal failed: ${error.message}`, "EventBase");
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function embeddingOfCollection(collection) {
   const source = collection.source && collection.source !== "unknown" ? collection.source : "";
   const modelName = collection.models?.find((model) => model.path === collection.model)?.name || "";

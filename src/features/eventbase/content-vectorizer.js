@@ -20,7 +20,7 @@ import { getContext } from '../../sillytavern/chat.js';
 import { choicePopup, closePanelPopup, confirmPopup, noticePopup, openPanelPopup } from '../../sillytavern/popup.js';
 import { log } from '../../sillytavern/log.js';
 import { validateLLMConfig } from '../llm-provider/index.js';
-import { openChatStoryOrder, storyMessages } from '../../shared/chat-messages.js';
+import { openChatStoryOrder, storyMessages, storyMessagesOf } from '../../shared/chat-messages.js';
 import { hasText } from '../../shared/chat-messages-core.js';
 import { CONNECTION_PROFILE_PROVIDER } from '../../shared/constants.js';
 import { getOpenRouterApiKey } from '../../shared/api-keys.js';
@@ -60,6 +60,8 @@ import {
     getVectorizationTip, hasReadWindows, loadEventWindows, prepareForFreshExtraction, readStoredEvents, setCollectionWindowSize,
 } from './eventbase-store.js';
 import { isHistoryEvent } from './eventbase-history-core.js';
+import { groupHistoryFiles } from './history-backfill-core.js';
+import { isOrderedByStoryTime } from './story-time-core.js';
 import { readHiddenEntityNames } from './story-arc-entities.js';
 import { stretchWindowsOf } from './eventbase-window-grid-core.js';
 import { windowFingerprintsOf } from './eventbase-window-record-core.js';
@@ -179,6 +181,7 @@ function setStartingValues() {
 // ── Source ──────────────────────────────────────────────────────────────────────────────────────────────
 
 const sourceChoice = () => controlOf('source_choice')?.value ?? null;
+const isHistoryChosen = () => controlOf('file_destination')?.value === 'history';
 
 /** Show the part of the Source card the choice names, and forget a chat file loaded before. */
 function chooseSource() {
@@ -193,9 +196,12 @@ function chooseSource() {
 
 /** Read a picked or dropped chat file into the page's source. */
 async function loadFile(file) {
+    const opened = session;
+    opened.sourceData = null;
     paintFile(loadedSourceMarkup({ state: 'busy', busyText: `Reading ${file.name}…` }));
     try {
         const text = await file.text();
+        if (session !== opened || sourceChoice() !== 'file' || isHistoryChosen()) return;
         const { messages, metadata } = parseChatFile(text, fileExtension(file.name));
         if (!messages.length) throw new Error('It holds no messages.');
         const integrity = metadata?.chat_metadata?.integrity;
@@ -221,6 +227,39 @@ async function loadFile(file) {
         log.error(`VectFox Vectorize Content: ${file.name} could not be read:`, error);
         if (session) session.sourceData = null;
         paintFile(loadedSourceMarkup({ state: 'failed', reason: error.message }));
+    }
+}
+
+/** Load all history parts atomically, expanding summaries against each file's own metadata. */
+async function loadFiles(files) {
+    if (!isHistoryChosen()) return files[0] ? loadFile(files[0]) : undefined;
+    const opened = session;
+    opened.sourceData = null;
+    paintFile(loadedSourceMarkup({ state: 'busy', busyText: `Reading ${files.length} history file(s)…` }));
+    try {
+        const parsed = await Promise.all(files.map(async file => {
+            const text = await file.text();
+            const { messages, metadata } = parseChatFile(text, fileExtension(file.name), { includeHidden: true });
+            const expanded = storyMessagesOf(messages, metadata?.chat_metadata ?? {});
+            if (!expanded.length) throw new Error(`${file.name} holds no messages.`);
+            return { filename: file.name, archiveUUID: metadata?.chat_metadata?.integrity || await sha1Hex(text), messages: expanded };
+        }));
+        if (session !== opened || !isHistoryChosen()) return;
+        const chats = groupHistoryFiles(parsed);
+        if (chats.some(chat => chat.historyId === getChatUUID())) throw new Error('The open chat cannot be imported as its own history.');
+        opened.sourceData = { type: 'history', chats };
+        paintFile(loadedSourceMarkup({ state: 'done', lines: [
+            { text: 'Files', name: String(files.length) },
+            { text: 'Chats', name: String(chats.length) },
+            { text: 'Messages', name: formatCount(chats.reduce((sum, chat) => sum + chat.messages.length, 0)) },
+            ...chats.map(chat => ({ text: chat.historyFile, name: chat.historyId })),
+        ] }));
+    } catch (error) {
+        log.error('[EventBase] History files could not be read:', error);
+        if (session === opened) {
+            opened.sourceData = null;
+            paintFile(loadedSourceMarkup({ state: 'failed', reason: error.message }));
+        }
     }
 }
 
@@ -355,6 +394,7 @@ async function sourceReadyToRun(options) {
         return null;
     }
     if (!hasLlmConfig()) return null;
+    if (source.type === 'history') return { source, collection: 'history' };
     if (source.type === 'file') return { source, collection: 'file' };
     const collection = await collectionOfRun(options);
     return collection ? { source, collection } : null;
@@ -382,6 +422,7 @@ async function startVectorization() {
     const ready = await sourceReadyToRun({ canMakeNew: true, isNewCollectionChosen: Boolean(session?.isOnNewCollection) });
     if (!ready) return;
     const run = runOfPage(ready.source);
+    if (ready.collection === 'history') return readHistory(run);
     if (ready.collection === 'file') return vectorizeChatFile(run);
     if (ready.collection === 'first') return readFirstCollection(run, { resetCaches: true });
     if (ready.collection === 'new') return readIntoNewCollection(run);
@@ -398,9 +439,69 @@ async function resumeChat() {
     const ready = await sourceReadyToRun({ canMakeNew: true });
     if (!ready) return;
     const run = runOfPage(ready.source);
+    if (ready.collection === 'history') return readHistory(run);
     if (ready.collection === 'first') return readFirstCollection(run, { resetCaches: false });
     if (ready.collection === 'new') return readIntoNewCollection(run);
     return catchUp(run);
+}
+
+/** One shared Stop for all old chats; never reset the live collection's extraction state. */
+async function readHistory(run) {
+    const settings = extension_settings.vectfox || {};
+    if (!isOrderedByStoryTime(settings)) return showRunState('Choose Event order → Story date before reading history.');
+    const collection = collectionInUse(settings).collection;
+    if (!collection) return showRunState('Choose a collection in use in the open chat before reading history.');
+    if (collection.isPaused) return showRunState('Resume the collection in the Database Browser before reading history.');
+    const originChatId = getContext()?.chatId;
+    const windowSize = windowSizeReadBy(collection.registryKey);
+    let lines;
+    try {
+        const { describeHistoryBackfill } = await import('./history-backfill.js');
+        lines = await describeHistoryBackfill({ chats: run.source.chats, collection, settings, windowSize });
+    } catch (error) {
+        log.error('[EventBase] Could not prepare history:', error);
+        return showRunState(error.message);
+    }
+    if (!await confirmPopup(lines, { okButton: 'Read history', isDestructive: true })) return;
+    if (activeRun) return;
+    if (getContext()?.chatId !== originChatId || !isOrderedByStoryTime(settings) || collectionInUse(settings).collection?.registryKey !== collection.registryKey) {
+        return showRunState('The collection or Event order changed. Prepare the history again.');
+    }
+    setCollectionWindowSize(collection.registryKey, windowSize);
+    const signal = startRun();
+    closeForProgressOnTouch();
+    let events = 0;
+    let windows = 0;
+    let unfinished = 0;
+    let message = '';
+    try {
+        for (const [index, chat] of run.source.chats.entries()) {
+            if (signal.aborted) break;
+            if (getContext()?.chatId !== originChatId || !isOrderedByStoryTime(settings) || collectionInUse(settings).collection?.registryKey !== collection.registryKey) {
+                throw new Error('The chat, collection or Event order changed. Saved history stays; resume in the original chat.');
+            }
+            const result = await runEventBaseIngestion({
+                messages: chat.messages, chatUUID: chat.historyId, historyId: chat.historyId, historyFile: chat.historyFile,
+                settings, abortSignal: signal, collectionIdOverride: collection.collectionId,
+                skipTipFallback: true, windowSizeOverride: windowSize, includePartialTail: true,
+                parallelWindows: run.parallelWindows, shouldCompleteProgress: false,
+                progressTitle: `History ${index + 1}/${run.source.chats.length}: ${chat.historyFile}`,
+            });
+            events += result.eventsExtracted;
+            windows += result.windowsProcessed;
+            unfinished += countUnfinishedWindows(result);
+            if (countUnfinishedWindows(result)) notifyUnfinishedWindows(result, 'Choose the same history files again to resume.');
+        }
+        message = `${signal.aborted ? 'Stopped' : unfinished ? 'History incomplete' : 'History read'} — saved ${events} events from ${windows} windows. ${unfinished} unfinished. StoryArc links were not regenerated.`;
+        progressTracker.complete(!signal.aborted && !unfinished, message);
+    } catch (error) {
+        log.error('[EventBase] History backfill stopped:', error);
+        message = `History stopped: ${error.message}. Saved events stay; choose the same files to resume.`;
+        progressTracker.complete(false, message);
+        toastr.error(message, 'EventBase');
+    } finally {
+        endRun(message);
+    }
 }
 
 /**
@@ -647,7 +748,7 @@ async function runEventBaseBackfill({ source, startFromMessage, endAtMessage = n
 
         let result = null;
         if (source?.type === 'file') {
-            const messages = (source.messages || []).filter(hasText);
+            const messages = storyMessagesOf(source.messages || [], source.metadata?.chat_metadata ?? {}).filter(hasText);
             if (!messages.length) {
                 toastr.warning('The chat file holds no messages EventBase can read.', 'EventBase');
                 return null;
@@ -659,7 +760,7 @@ async function runEventBaseBackfill({ source, startFromMessage, endAtMessage = n
             if (resetCaches) await prepareForFreshExtraction(buildRegistryKey(archiveCollectionId, settings));
             log.lifecycle(`[EventBase] Archive upload route — collection: ${archiveCollectionId}, messages: ${messages.length}`);
 
-            result = await runEventBaseIngestion({ messages, startFromMessage, endAtMessage, chatUUID, settings, abortSignal: signal, parallelWindows, collectionIdOverride: archiveCollectionId, skipTipFallback: resetCaches, windowSizeOverride: windowSize });
+            result = await runEventBaseIngestion({ messages, startFromMessage, endAtMessage, chatUUID, settings, abortSignal: signal, parallelWindows, collectionIdOverride: archiveCollectionId, skipTipFallback: resetCaches, windowSizeOverride: windowSize, includePartialTail: true });
         } else {
             result = await runOpenChat(signal, { startFromMessage, endAtMessage, parallelWindows, resetCaches, windowSize, collectionIdOverride, readAgainPlan });
         }
@@ -939,8 +1040,8 @@ export async function vectorizeOpenChatStretch({ startMessageId, endMessageId, i
 // ── Wiring ──────────────────────────────────────────────────────────────────────────────────────────────
 
 async function chooseFile() {
-    const [file] = await pickFiles({ accept: CHAT_FILE_FORMATS.join(',') });
-    if (file) await loadFile(file);
+    const files = await pickFiles({ accept: CHAT_FILE_FORMATS.join(','), ...(isHistoryChosen() ? { isMultiple: true } : {}) });
+    if (files.length && session) await loadFiles(files);
 }
 
 function runAction(name) {
@@ -970,6 +1071,10 @@ function showCleaningPreset(presetId) {
 function readControl(control) {
     switch (control.id.slice(cvId(CHAT_TYPE_ID, '').length)) {
         case 'source_choice': return chooseSource();
+        case 'file_destination':
+            session.sourceData = null;
+            paintFile('');
+            return undefined;
         case 'window_size':
             extension_settings.vectfox.eventbase_window_size = parseInt(control.value, 10) || 2;
             return saveSettingsDebounced();
@@ -1013,7 +1118,7 @@ function bindVectorizer(root) {
             control.value = 'file';
             chooseSource();
         }
-        void loadFile(file);
+        void loadFiles([...event.dataTransfer.files]);
     });
 }
 

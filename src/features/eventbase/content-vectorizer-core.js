@@ -11,6 +11,8 @@
  * ============================================================================
  */
 
+import { isArchivedMessage } from '../../shared/chat-messages-core.js';
+
 /** The chat files the Chat page takes. */
 export const CHAT_FILE_FORMATS = Object.freeze(['.txt', '.jsonl', '.json']);
 
@@ -166,6 +168,7 @@ export const fileExtension = name => String(name).split('.').pop().toLowerCase()
 /** One message of a chat file, as EventBase reads it: its speaker, words, side and date, and the reasoning that may date it. */
 function chatMessageOf(entry, fallbackName) {
     return {
+        ...entry,
         name: entry.name || fallbackName || (entry.is_user ? 'User' : 'Assistant'),
         mes: entry.mes || entry.text || entry.content || '',
         is_user: entry.is_user || false,
@@ -174,8 +177,6 @@ function chatMessageOf(entry, fallbackName) {
     };
 }
 
-const hasWords = entry => Boolean(entry && !entry.is_system && (entry.mes || entry.text || entry.content));
-
 /**
  * The messages of a chat file and its header: a SillyTavern .jsonl (its first line the header), a .json array, export
  * object or single message, or a .txt log of "Name: words" lines, else one block of text. System messages are left out.
@@ -183,26 +184,29 @@ const hasWords = entry => Boolean(entry && !entry.is_system && (entry.mes || ent
  *
  * @param {string} text
  * @param {string} extension - jsonl, json or txt
+ * @param {{includeHidden?: boolean}} [options] - History keeps hidden story messages and archived placeholders for preflight
  * @returns {{messages: object[], metadata: object|null}}
  */
-export function parseChatFile(text, extension) {
+export function parseChatFile(text, extension, { includeHidden = false } = {}) {
+    const readable = entry => entry && (includeHidden || !entry.is_system)
+        && (entry.mes || entry.text || entry.content || (includeHidden && isArchivedMessage(entry)));
     if (extension === 'jsonl') {
         const lines = text.split('\n').filter(line => line.trim()).map(line => JSON.parse(line));
         const first = lines[0];
         const metadata = first && (first.chat_metadata || first.user_name || first.character_name) ? first : null;
         const entries = metadata ? lines.slice(1) : lines;
-        return { messages: entries.filter(hasWords).map(entry => chatMessageOf(entry)), metadata };
+        return { messages: entries.filter(readable).map(entry => chatMessageOf(entry)), metadata };
     }
     if (extension === 'json') {
         const data = JSON.parse(text);
-        if (Array.isArray(data)) return { messages: data.filter(hasWords).map(entry => chatMessageOf(entry)), metadata: null };
+        if (Array.isArray(data)) return { messages: data.filter(readable).map(entry => chatMessageOf(entry)), metadata: null };
         if (data.chat || data.messages) {
             return {
-                messages: (data.chat || data.messages).filter(hasWords).map(entry => chatMessageOf(entry)),
-                metadata: { user_name: data.user_name, character_name: data.character_name },
+                messages: (data.chat || data.messages).filter(readable).map(entry => chatMessageOf(entry)),
+                metadata: { user_name: data.user_name, character_name: data.character_name, chat_metadata: data.chat_metadata },
             };
         }
-        return { messages: hasWords(data) ? [chatMessageOf(data, 'Message')] : [], metadata: null };
+        return { messages: readable(data) ? [chatMessageOf(data, 'Message')] : [], metadata: null };
     }
     const lines = [...text.matchAll(/^(.+?):\s*(.+)$/gm)];
     if (lines.length > 2) {

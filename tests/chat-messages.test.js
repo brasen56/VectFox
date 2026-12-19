@@ -15,7 +15,7 @@ vi.mock('../src/sillytavern/chat.js', () => ({ getContext: () => host.context })
 vi.mock('../src/sillytavern/log.js', () => ({ log: { warn: vi.fn() } }));
 
 const { MAX_SUMMARY_DEPTH, hasText, storyOrderOf } = await import('../src/shared/chat-messages-core.js');
-const { chatMessages, openChatStoryOrder, setMessageSource, storyMessages } = await import('../src/shared/chat-messages.js');
+const { chatMessages, openChatStoryOrder, setMessageSource, storyMessages, storyMessagesOf } = await import('../src/shared/chat-messages.js');
 const { log } = await import('../src/sillytavern/log.js');
 
 const say = (name, mes) => ({ name, mes, is_user: name === 'Wren' });
@@ -35,6 +35,13 @@ afterEach(() => {
 });
 
 describe('story order', () => {
+    it('opens uploaded summaries with their own metadata, never the open chat’s', () => {
+        host.context = { chatMetadata: { originals: [{ mes: 'wrong chat' }] } };
+        const metadata = { originals: [{ mes: 'hidden original', is_system: true }, { mes: 'other original' }] };
+        setMessageSource((message, { chatMetadata }) => message.extra?.summary
+            ? { owner: 'File summaries', originals: chatMetadata.originals } : null);
+        expect(storyMessagesOf([{ mes: 'summary', extra: { summary: true } }], metadata)).toEqual(metadata.originals);
+    });
     it('reads each message with text as itself while no source is set, and one with no text, or no message, takes no place', () => {
         const chat = [say('Orrin', 'The lamp is out.'), say('Wren', ''), say('Orrin', '   '), { name: 'Wren' }, null, say('Wren', 'I will light it.')];
         const { messages, places } = readStory(chat, null);

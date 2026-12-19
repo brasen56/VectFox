@@ -111,6 +111,15 @@ function sourceCard(view) {
         ]),
         shownPart('this', chat ? currentChatMarkup(chat) : emptyState({ icon: 'fa-comment-slash', text: 'No chat is open. Open one, or choose a chat file.' }), Boolean(chat)),
         shownPart('file', stack([
+            field([
+                fieldLabel({ text: 'Read into', forId: cvId(CHAT_TYPE_ID, 'file_destination') }),
+                select({ id: cvId(CHAT_TYPE_ID, 'file_destination'), options: [
+                    selectOption({ value: 'own', text: 'Its own collection', isSelected: true }),
+                    selectOption({ value: 'history', text: 'This chat’s history' }),
+                ] }),
+                hint({ text: 'History reads whole files into the collection in use. Requires Event order: Story date.' }),
+                hint({ text: 'Pick several parts or chats. Hidden messages and the shorter last window are read too.' }),
+            ]),
             controlRow([button({ text: 'Choose file', icon: 'fa-file-arrow-up', data: action('choose-file') })]),
             hint({ text: 'Or drop a file on this card.', chip: codeChip({ name: CHAT_FILE_FORMATS.join(' ') }) }),
             paintedRegion('file'),

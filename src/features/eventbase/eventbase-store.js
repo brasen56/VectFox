@@ -46,6 +46,8 @@ export { eventPointHash };
 //                          message hashes (the event windows, loadEventWindows), so no message is read twice
 //   isTrimmed            — set once a trim left windows to the events: the record cannot be read without them
 //   unfinishedWindows    — the fingerprints of the windows that failed, sent again
+//   historyWindows       — fingerprints owned by each imported history, including empty and failed windows
+//   historyFiles         — the first source filename of each history, including those with no stored events
 //   autoSyncStartMarker  — the first message auto-sync reads; its windows start there
 //   autoSyncRecheckFrom  — a manual start waiting for a content check, equal to its start marker
 //   windowSize           — the window size Vectorize read it with, which Catch up reads with too: set at

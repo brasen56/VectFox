@@ -15,6 +15,7 @@ import $ from 'jquery';
 
 const host = vi.hoisted(() => ({ answer: true, close: null, collections: [] }));
 const compaction = vi.hoisted(() => ({ planCollectionCompaction: vi.fn(), compactCollection: vi.fn() }));
+const history = vi.hoisted(() => ({ rows: [], readCollectionHistories: vi.fn(), removeCollectionHistory: vi.fn() }));
 
 vi.mock('../src/features/collections/index.js', () => ({
     loadAllCollections: async () => host.collections.map(collection => ({ ...collection })),
@@ -24,6 +25,9 @@ vi.mock('../src/features/collections/index.js', () => ({
 }));
 vi.mock('../src/features/eventbase/index.js', async () => ({
     ...compaction,
+    readCollectionHistories: history.readCollectionHistories,
+    removeCollectionHistory: history.removeCollectionHistory,
+    isVectorizeRunGoingOn: () => false,
     STORY_LINKS_FILE_TYPE: 'vectfox-story-links',
     describeCompaction: (await import('../src/features/eventbase/eventbase-compaction-core.js')).describeCompaction,
 }));
@@ -78,6 +82,9 @@ beforeEach(() => {
     vi.stubGlobal('$', $);
     vi.stubGlobal('toastr', { info: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() });
     host.answer = true;
+    history.rows = [{ historyId: 'old-chat', historyFile: 'part 01.jsonl', eventCount: 4 }];
+    history.readCollectionHistories.mockImplementation(async () => history.rows);
+    history.removeCollectionHistory.mockImplementation(async () => { history.rows = []; return 4; });
     host.collections = COLLECTIONS;
     SETTINGS.vector_backend = 'qdrant';
     compaction.planCollectionCompaction.mockResolvedValue(PLAN);
@@ -91,6 +98,36 @@ afterEach(async () => {
 });
 
 describe('Compact collection', () => {
+    it('offers removal and confirms the filename for a history with zero saved events', async () => {
+        history.rows = [{ historyId: 'empty-chat', historyFile: 'empty.jsonl', eventCount: 0 }];
+        history.removeCollectionHistory.mockImplementation(async () => { history.rows = []; return 0; });
+        await openBrowser();
+        const button = () => rowOf(MIRA).querySelector('[data-history-remove]');
+        await vi.waitFor(() => expect(button()).not.toBeNull());
+        button().click();
+        await vi.waitFor(() => expect(history.removeCollectionHistory).toHaveBeenCalledWith(MIRA.id, 'empty-chat', SETTINGS));
+        expect(confirmPopup.mock.calls.at(-1)[0]).toEqual(expect.arrayContaining([
+            { text: 'File', name: 'empty.jsonl' }, { text: 'Events removed', name: '0' },
+        ]));
+        await vi.waitFor(() => expect(button()).toBeNull());
+    });
+    it('lists histories without StoryArc and removes one only after its red confirmation', async () => {
+        await openBrowser();
+        const button = () => rowOf(MIRA).querySelector('[data-history-remove]');
+        await vi.waitFor(() => expect(button()).not.toBeNull());
+        expect(rowOf(MIRA).textContent).toContain('part 01.jsonl');
+        expect(rowOf(MIRA).textContent).toContain('old-chat');
+        host.answer = false;
+        button().click();
+        await vi.waitFor(() => expect(confirmPopup).toHaveBeenCalled());
+        expect(history.removeCollectionHistory).not.toHaveBeenCalled();
+        await vi.waitFor(() => expect(button().disabled).toBe(false));
+        host.answer = true;
+        button().click();
+        await vi.waitFor(() => expect(history.removeCollectionHistory).toHaveBeenCalledWith(MIRA.id, 'old-chat', SETTINGS));
+        await vi.waitFor(() => expect(button()).toBeNull());
+        expect(confirmPopup.mock.calls.at(-1)[1]).toEqual({ okButton: 'Remove history', isDestructive: true });
+    });
     it('is offered on EventBase collections in Qdrant, of a chat or a chat file, and on no other', async () => {
         await openBrowser();
         const keys = [...document.querySelectorAll('[data-collection-action="compact"]')].map(button => button.dataset.collectionKey);

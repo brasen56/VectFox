@@ -20,7 +20,7 @@
 //
 // Re-exports only. Code outside this folder imports the feature here, never its files (.dependency-cruiser.cjs).
 export { testAgentModeConnection, testStoryArcConnection } from './agentic-retrieval.js';
-export { backfillCurrentChatWithProgress, openContentVectorizer, syncOpenChat, vectorizeOpenChatStretch } from './content-vectorizer.js';
+export { backfillCurrentChatWithProgress, isVectorizeRunGoingOn, openContentVectorizer, syncOpenChat, vectorizeOpenChatStretch } from './content-vectorizer.js';
 export { READ_OUTCOME } from './content-vectorizer-core.js';
 export { setEventBaseListeners } from './eventbase-announcements.js';
 export {
@@ -29,6 +29,7 @@ export {
 } from './eventbase-chat-collections.js';
 export { describeCompaction } from './eventbase-compaction-core.js';
 export { compactCollection, planCollectionCompaction } from './eventbase-compaction.js';
+export { readCollectionHistories, removeCollectionHistory } from './history-backfill.js';
 export { runAutoSync, setAutoSyncStartPoint } from './eventbase-chat-sync.js';
 export { lineUpMessageNumbers, numberingGapStateOf, removeNumberingGaps } from './numbering-gap.js';
 export { deleteEventPoints, readEventsById, writeEventFields, writeEventText } from './eventbase-event-edits.js';

@@ -226,6 +226,7 @@ function messagesNamed(start, end) {
  * @param {string} [params.chatUUID] - Override chat UUID
  * @param {string|null} [params.historyId] - Old chat's history_id; its run never reads or raises the live tip
  * @param {string|null} [params.historyFile] - First file's name, stored as history_file with a historyId
+ * @param {boolean} [params.includePartialTail] - Read a finite file's shorter last window; ignored by auto-sync
  * @param {object} params.settings - VectFox settings
  * @param {AbortSignal|null} [params.abortSignal] - The user's Stop: no window, insert or retry starts once it fires,
  *   and an insert on its way finishes with its window record (D11 of reply-search-steps-and-cancel.md)
@@ -239,7 +240,7 @@ function messagesNamed(start, end) {
  *          insertedEventIds: event_id of each event the run stored; eventIdsWithMovedLinks: event_id of each event that
  *          held a StoryArc link to an event the run replaced
  */
-export async function runEventBaseIngestion({ messages, chatUUID, settings, abortSignal: userStop = null, run = null, progressPlan = null, collectionIdOverride = null, parallelWindows = 3, isAutoSync = false, suppressAutoSyncPopup = false, skipTipFallback = false, windowSizeOverride = undefined, windowOverlapOverride = undefined, startFromMessage = 1, endAtMessage = null, isReadingAgain = false, shouldCompleteProgress = true, progressTitle = 'EventBase Extraction', historyId = null, historyFile = null }) {
+export async function runEventBaseIngestion({ messages, chatUUID, settings, abortSignal: userStop = null, run = null, progressPlan = null, collectionIdOverride = null, parallelWindows = 3, isAutoSync = false, suppressAutoSyncPopup = false, skipTipFallback = false, windowSizeOverride = undefined, windowOverlapOverride = undefined, startFromMessage = 1, endAtMessage = null, isReadingAgain = false, shouldCompleteProgress = true, progressTitle = 'EventBase Extraction', historyId = null, historyFile = null, includePartialTail = false }) {
     // What stops the run: the end of auto-sync before a reply's run, or else the user's Stop.
     const abortSignal = run?.signal ?? userStop;
     const uuid = chatUUID || getChatUUID();
@@ -372,12 +373,12 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
 
     const unfinishedFingerprints = getUnfinishedWindowFingerprints(registryKey, windowSize);
     const shouldSendUnfinishedWindows = !isAutoSync && unfinishedFingerprints.size > 0;
-    let windows = chatWindowsOf({ messageCount: messages.length, windowSize, step, firstWindowStart, boundary: commitBoundary })
+    let windows = chatWindowsOf({ messageCount: messages.length, windowSize, step, firstWindowStart, boundary: commitBoundary, includePartialTail: !isAutoSync && includePartialTail })
         .map(({ start, end }) => ({ start, end, msgs: messages.slice(start, end + 1) }));
     // The messages after the last full window wait for the next one; the run's verdict names them.
     const messagesWaitingForWindow = Math.max(0, commitBoundary - (windows.length > 0 ? windows[windows.length - 1].end + 1 : firstWindowStart));
 
-    if (shouldSendUnfinishedWindows) {
+    if (shouldSendUnfinishedWindows && !historyId) {
         const chatFingerprints = new Set(windows.flatMap(win => windowFingerprintsOf(win.msgs.map(sourceMessageHashes))));
         forgetUnfinishedWindowsNotInChat(registryKey, windowSize, chatFingerprints);
         log.lifecycle(`[EventBase] ${getUnfinishedWindowFingerprints(registryKey, windowSize).size} unfinished window(s) on record for this collection`);
@@ -820,9 +821,22 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
      */
     function _recordUnfinishedWindow(win, wasTimedOut, tally) {
         markWindowUnfinished(win.msgs.map(hashSourceMessage), registryKey);
+        rememberHistoryWindow(win.msgs.map(hashSourceMessage));
         if (!windowFingerprintsOf(win.msgs.map(sourceMessageHashes)).some(fingerprint => unfinishedFingerprints.has(fingerprint))) {
             tally.windowsToResend.push({ win, wasTimedOut });
         }
+    }
+
+    // Keep ownership even for a zero-event window, so Remove can make it readable again.
+    function rememberHistoryWindow(hashes) {
+        if (!historyId) return;
+        const progress = readEventBaseProgress(registryKey);
+        const owned = Object.hasOwn(progress.historyWindows ?? {}, historyId) ? progress.historyWindows[historyId] : [];
+        const fingerprint = windowFingerprintsOf(hashes)[0];
+        if (!owned.includes(fingerprint)) writeEventBaseProgress(registryKey, {
+            historyWindows: { ...progress.historyWindows, [historyId]: [...owned, fingerprint] },
+            ...(historyFile ? { historyFiles: { ...progress.historyFiles, [historyId]: historyFile } } : {}),
+        });
     }
 
     /**
@@ -850,6 +864,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
         if (isStored || (allEvents.length === 0 && !abortSignal?.aborted)) {
             for (const winHashes of hashesToMark) {
                 markWindowExtracted(winHashes, registryKey);
+                rememberHistoryWindow(winHashes);
             }
             for (const end of historyId ? [] : endsExtracted) {
                 setVectorizationTip(registryKey, end + 1);
@@ -1213,7 +1228,7 @@ export async function runEventBaseIngestion({ messages, chatUUID, settings, abor
 
     // New events get their StoryArc links in the background, so this run ends now. A run reading a stretch again
     // leaves them to its caller, which links them in the open (D3 of eventbase-read-range-again.md).
-    if (!isReadingAgain && settings?.story_arc_mode_enabled && insertedEventIds.length > 0 && !abortSignal?.aborted) {
+    if (!historyId && !isReadingAgain && settings?.story_arc_mode_enabled && insertedEventIds.length > 0 && !abortSignal?.aborted) {
         const { linkNewStoryEvents } = await import('./story-arc-links.js');
         void linkNewStoryEvents({ collectionId, newEventIds: insertedEventIds, settings });
     }

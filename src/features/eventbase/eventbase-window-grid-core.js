@@ -18,15 +18,19 @@
 /**
  * A chat's full windows, from its first window start up to a boundary.
  *
- * @param {{messageCount: number, windowSize: number, step: number, firstWindowStart?: number, boundary?: number}} grid -
+ * @param {{messageCount: number, windowSize: number, step: number, firstWindowStart?: number, boundary?: number, includePartialTail?: boolean}} grid -
  *   messageCount: the messages read, counted as the run counts them; boundary: the first message no window may hold,
- *   the chat's end unless said
+ *   the chat's end unless said; includePartialTail reads a finite file's shorter last window
  * @returns {{start: number, end: number}[]} each window's first and last message, counted from 0
  */
-export function chatWindowsOf({ messageCount, windowSize, step, firstWindowStart = 0, boundary = messageCount }) {
+export function chatWindowsOf({ messageCount, windowSize, step, firstWindowStart = 0, boundary = messageCount, includePartialTail = false }) {
     const windows = [];
     for (let start = firstWindowStart; start + windowSize <= boundary; start += step) {
         windows.push({ start, end: start + windowSize - 1 });
+    }
+    const last = windows.at(-1);
+    if (includePartialTail && boundary > firstWindowStart && (!last || last.end < boundary - 1)) {
+        windows.push({ start: last ? last.start + step : firstWindowStart, end: boundary - 1 });
     }
     return windows;
 }

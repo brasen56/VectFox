@@ -109,10 +109,14 @@ vi.mock('../../../../openai.js', () => ({}));
 vi.mock('../../../../secrets.js', () => ({ SECRET_KEYS: {} }));
 vi.mock('../../../../textgen-settings.js', () => ({}));
 vi.mock('../../../../utils.js', () => ({}));
+vi.mock('../src/sillytavern/tokenizers.js', () => ({ getTokenCountAsync: vi.fn() }));
+vi.mock('../src/features/llm-provider/index.js', () => ({ readOpenRouterModelPrice: vi.fn() }));
+vi.mock('../src/features/eventbase/story-arc-links.js', () => ({ readLinkModelPrice: vi.fn() }));
 
 const { runEventBaseIngestion, EVENT_WINDOWS_UNREAD } = await import('../src/features/eventbase/eventbase-workflow.js');
 const { clearCachesForDeletedOrImportedCollection, ensureVectorizationTip, getVectorizationTip, keepWindowsOfRemovedEvents, loadEventWindows, readEventBaseProgress, setVectorizationTip, stampAutoSyncMarker } = await import('../src/features/eventbase/eventbase-store.js');
 const { extractEvents } = await import('../src/features/eventbase/eventbase-extractor.js');
+const { readCollectionHistories, removeCollectionHistory } = await import('../src/features/eventbase/history-backfill.js');
 
 const SETTINGS = { eventbase_window_size: 2, eventbase_window_overlap: 0, eventbase_min_importance_store: 1 };
 
@@ -147,6 +151,53 @@ beforeEach(() => {
 });
 
 describe('a run on a record trimmed to what its events cannot show', () => {
+    it('lists an all-zero-event history, removes its records and reads it again without moving live progress', async () => {
+        const chatUUID = newChatUUID();
+        await vectorize(story(0, 1), chatUUID);
+        const key = collectionKeyOf(chatUUID);
+        extractEvents.mockClear();
+        extractEvents.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+        const run = { messages: story(20, 24), chatUUID: 'empty-chat', settings: SETTINGS,
+            collectionIdOverride: collectionIdOf(chatUUID), historyId: 'empty-chat', historyFile: 'empty.jsonl',
+            includePartialTail: true, windowSizeOverride: 4, windowOverlapOverride: 1 };
+        await runEventBaseIngestion(run);
+        expect(windowsSent()).toEqual([0, 3]);
+        expect(state.points).toHaveLength(1);
+        reload(chatUUID);
+        expect(await readCollectionHistories(collectionIdOf(chatUUID), SETTINGS)).toEqual([
+            { historyId: 'empty-chat', historyFile: 'empty.jsonl', eventCount: 0 },
+        ]);
+        extractEvents.mockClear();
+        await runEventBaseIngestion(run);
+        expect(extractEvents).not.toHaveBeenCalled();
+        expect(await removeCollectionHistory(collectionIdOf(chatUUID), 'empty-chat', SETTINGS)).toBe(0);
+        expect(await readCollectionHistories(collectionIdOf(chatUUID), SETTINGS)).toEqual([]);
+        expect(readEventBaseProgress(key).historyFiles).toBeUndefined();
+        expect(getVectorizationTip(key)).toBe(2);
+        reload(chatUUID);
+        await runEventBaseIngestion(run);
+        expect(windowsSent()).toEqual([0, 3]);
+        expect(getVectorizationTip(key)).toBe(2);
+    });
+    it('reads a history tail, remembers ownership, and resumes by fingerprint without touching the live tip', async () => {
+        const chatUUID = newChatUUID();
+        await vectorize(story(0, 1), chatUUID);
+        extractEvents.mockClear();
+        const run = {
+            messages: story(20, 24), chatUUID: 'old-chat', settings: SETTINGS,
+            collectionIdOverride: collectionIdOf(chatUUID), historyId: 'old-chat', historyFile: 'old.jsonl',
+            includePartialTail: true, windowSizeOverride: 4, windowOverlapOverride: 1,
+        };
+        await runEventBaseIngestion(run);
+        expect(windowsSent()).toEqual([0, 3]);
+        expect(extractEvents.mock.calls[1][0].windowEnd).toBe(4);
+        expect(readEventBaseProgress(collectionKeyOf(chatUUID)).historyWindows['old-chat']).toHaveLength(2);
+        expect(getVectorizationTip(collectionKeyOf(chatUUID))).toBe(2);
+        extractEvents.mockClear();
+        reload(chatUUID);
+        await runEventBaseIngestion(run);
+        expect(extractEvents).not.toHaveBeenCalled();
+    });
     it('a history read again replaces only its own history, even when the live windows hold the same message hashes', async () => {
         const chatUUID = newChatUUID();
         const messages = story(0, 1);

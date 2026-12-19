@@ -132,6 +132,7 @@ vi.mock('../src/features/eventbase/eventbase-read-again.js', () => ({
     describeReadingAgain: vi.fn(async () => host.readAgainPlan),
     finishReadingAgain: vi.fn(async () => host.readAgainVerdict),
 }));
+vi.mock('../src/features/eventbase/history-backfill.js', () => ({ describeHistoryBackfill: vi.fn(async () => [{ text: 'History confirmation' }]) }));
 vi.mock('../src/shared/api-keys.js', () => ({ getOpenRouterApiKey: () => '' }));
 vi.mock('../src/shared/collection-ids.js', () => ({
     getChatUUID: () => 'chat-uuid',
@@ -232,6 +233,92 @@ beforeEach(async () => {
         name2: 'Harbor Keeper',
     };
     vi.clearAllMocks();
+    runEventBaseIngestion.mockResolvedValue(undefined);
+});
+
+describe('history upload', () => {
+    const file = (name, id, mes, hidden = false) => ({ name, text: async () => [
+        { chat_metadata: { integrity: id } }, { mes, is_system: hidden, name: 'Bot' },
+    ].map(JSON.stringify).join('\n') });
+    async function loadHistory(files) {
+        openContentVectorizer();
+        change($id('vectfox_cv_chat_source_choice'), 'file');
+        change($id('vectfox_cv_chat_file_destination'), 'history');
+        pickFiles.mockResolvedValueOnce(files);
+        actionOn('choose-file').click();
+        await vi.waitFor(() => expect(fileRegion().textContent).toContain('Chats:'));
+    }
+    const target = () => {
+        runEventBaseIngestion.mockResolvedValue({ eventsExtracted: 2, windowsProcessed: 1, windowsSkipped: 0 });
+        host.root.vectfox.eventbase_timeline_source = 'story_time';
+        host.ownCollections = [{ registryKey: 'qdrant:in-use', collectionId: 'in-use', name: 'In use', isLockedHere: true }];
+        host.keptWindowSize = 40;
+    };
+
+    it('picks multiple files, joins parts, orders chats and stamps provenance into the collection in use', async () => {
+        target();
+        await loadHistory([
+            file('later part 02.jsonl', 'later', 'hidden ending', true),
+            file('earlier.jsonl', 'earlier', '1999-12-10 10:00: earlier'),
+            file('later part 01.jsonl', 'later', '2000-04-30 10:00: later'),
+        ]);
+        expect(pickFiles).toHaveBeenCalledWith({ accept: '.txt,.jsonl,.json', isMultiple: true });
+        actionOn('vectorize').click();
+        await vi.waitFor(() => expect(runEventBaseIngestion).toHaveBeenCalledTimes(2));
+        await vi.waitFor(() => expect(runState()).toContain('History read'));
+        expect(confirmPopup).toHaveBeenCalledWith([{ text: 'History confirmation' }], { okButton: 'Read history', isDestructive: true });
+        const calls = runEventBaseIngestion.mock.calls.map(([run]) => run);
+        expect(calls.map(run => run.historyId)).toEqual(['earlier', 'later']);
+        expect(calls[1]).toMatchObject({ historyFile: 'later part 01.jsonl', chatUUID: 'later', collectionIdOverride: 'in-use', skipTipFallback: true, windowSizeOverride: 40, includePartialTail: true });
+        expect(calls[1].messages.map(message => message.mes)).toEqual(['2000-04-30 10:00: later', 'hidden ending']);
+        expect(calls[0].abortSignal).toBe(calls[1].abortSignal);
+        expect(runEventBaseOnOpenChat).not.toHaveBeenCalled();
+    });
+    it('refuses history without Story date or a collection in use', async () => {
+        await loadHistory([file('old.jsonl', 'old', 'old story')]);
+        actionOn('vectorize').click();
+        await vi.waitFor(() => expect(runState()).toContain('Story date'));
+        host.root.vectfox.eventbase_timeline_source = 'story_time';
+        actionOn('vectorize').click();
+        await vi.waitFor(() => expect(runState()).toContain('collection in use'));
+        expect(runEventBaseIngestion).not.toHaveBeenCalled();
+        expect(confirmPopup).not.toHaveBeenCalled();
+    });
+    it('Cancel reads nothing; Resume uses the same history route without resetting collection progress', async () => {
+        target();
+        await loadHistory([file('old.jsonl', 'old', 'old story')]);
+        host.answer = false;
+        actionOn('resume').click();
+        await vi.waitFor(() => expect(confirmPopup).toHaveBeenCalled());
+        expect(runEventBaseIngestion).not.toHaveBeenCalled();
+        host.answer = true;
+        actionOn('resume').click();
+        await vi.waitFor(() => expect(runState()).toContain('History read'));
+        const { prepareForFreshExtraction } = await import('../src/features/eventbase/eventbase-store.js');
+        expect(prepareForFreshExtraction).not.toHaveBeenCalled();
+    });
+    it('Stop keeps saved events and never starts the next chat', async () => {
+        target();
+        await loadHistory([file('a.jsonl', 'a', '1999-01-01 10:00: first'), file('b.jsonl', 'b', '2000-01-01 10:00: second')]);
+        runEventBaseIngestion.mockImplementationOnce(async ({ abortSignal }) => {
+            await new Promise(resolve => abortSignal.addEventListener('abort', resolve, { once: true }));
+            return { eventsExtracted: 1, windowsProcessed: 1 };
+        });
+        actionOn('vectorize').click();
+        await vi.waitFor(() => expect(runEventBaseIngestion).toHaveBeenCalledOnce());
+        actionOn('stop').click();
+        await vi.waitFor(() => expect(runState()).toContain('Stopped — saved 1'));
+        expect(runEventBaseIngestion).toHaveBeenCalledOnce();
+    });
+    it('rejects the open chat as its own history', async () => {
+        openContentVectorizer();
+        change($id('vectfox_cv_chat_source_choice'), 'file');
+        change($id('vectfox_cv_chat_file_destination'), 'history');
+        pickFiles.mockResolvedValueOnce([file('current.jsonl', 'chat-uuid', 'story')]);
+        actionOn('choose-file').click();
+        await vi.waitFor(() => expect(fileRegion().textContent).toContain('own history'));
+        expect(runEventBaseIngestion).not.toHaveBeenCalled();
+    });
 });
 
 document.addEventListener('vectfox:content-vectorizer-closed', () => closed.push('closed'));

@@ -200,6 +200,16 @@ export function storyLinksRowMarkup(key, description = '') {
     });
 }
 
+/** Provenance and undo for each imported chat. */
+export function historyRowsMarkup(key, histories) {
+    return histories.map(history => listRow({
+        icon: 'fa-clock-rotate-left',
+        name: history.historyFile || 'History',
+        sub: [{ text: 'Chat', name: history.historyId }, { text: 'Events', name: history.eventCount }],
+        actions: [button({ text: 'Remove', kind: 'danger', data: { 'history-remove': history.historyId, 'history-collection': key } })],
+    })).join('');
+}
+
 /**
  * One collection in the list: its selection box, then its row (type icon, name, counts, pills and actions) and, for
  * an EventBase collection StoryArc links, its links row. A collection Compact collection can clean gets its button.
@@ -246,7 +256,7 @@ export function collectionEntryMarkup(view) {
         + '<label class="vfx-pick-check" title="Select">'
         + `<input type="checkbox" class="vfx-check" aria-label="Select ${escape(view.name)}"${view.isSelected ? ' checked' : ''} data-collection-select="${escape(view.key)}">`
         + '</label>'
-        + `<div class="vfx-pick-body">${row}${linksRow}</div>`
+        + `<div class="vfx-pick-body">${row}${linksRow}${view.canManageHistory ? `<div data-history-rows="${escape(view.key)}"></div>` : ''}</div>`
         + '</div>';
 }
 

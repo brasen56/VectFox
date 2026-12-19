@@ -263,6 +263,16 @@ describe('an export carries the pointer, and its import carries on from it', () 
 
         expect(getCollectionMeta(IMPORTED_KEY).eventbaseProgress).toEqual({ autoSyncStartMarker: 30 });
     });
+    it('keeps validated history window ownership through import and export', async () => {
+        file.settings.eventbaseProgress.historyWindows = { old: [WINDOW_READ], invalid: [7] };
+        file.settings.eventbaseProgress.historyFiles = { old: 'old.jsonl', invalid: 'invalid.jsonl', orphan: 'orphan.jsonl' };
+        await importCollection(file, SETTINGS, { overwrite: true, forceReembed: true });
+        expect(getCollectionMeta(IMPORTED_KEY).eventbaseProgress.historyWindows).toEqual({ old: [WINDOW_READ] });
+        expect(getCollectionMeta(IMPORTED_KEY).eventbaseProgress.historyFiles).toEqual({ old: 'old.jsonl' });
+        const exported = await exportCollection(IMPORTED_COLLECTION_ID, SETTINGS, { backend: 'qdrant', source: 'openrouter', model: '' });
+        expect(exported.settings.eventbaseProgress.historyWindows).toEqual({ old: [WINDOW_READ] });
+        expect(exported.settings.eventbaseProgress.historyFiles).toEqual({ old: 'old.jsonl' });
+    });
 });
 
 describe('deleting a collection', () => {
