@@ -110,6 +110,18 @@ export function selectChunksBeforeSplit(chunks, splitPoint) {
 }
 
 /**
+ * How many of the chat's own events end before the split point: what shows a collection shares the branch's opening
+ * messages. History events are copied whatever the split (selectChunksBeforeSplit), so they show nothing of it.
+ *
+ * @param {Array<{ metadata?: object }>} chunks
+ * @param {number} splitPoint - First message index NOT shared with the parent
+ * @returns {number}
+ */
+export function countLiveChunksBeforeSplit(chunks, splitPoint) {
+    return selectChunksBeforeSplit(chunks, splitPoint).filter(chunk => !isHistoryEvent(chunk.metadata)).length;
+}
+
+/**
  * The copy of a parent event stored in the branch's collection: the same point
  * (hash, text, vector) with `chat_uuid` set to the branch.
  *

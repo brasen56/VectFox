@@ -76,7 +76,8 @@ const _vectorizationTipByRegistryKey = new Map(); // registry key → number (ti
 const _tipsCheckedThisPageLoad = new Set();
 
 // The windows each collection's events show, loaded once a page load (loadEventWindows): registry key →
-// {fingerprints, messageHashes}. A window is read when the record or these hold it.
+// {fingerprints, messageHashes, liveMessageHashes}. A window is read when the record or these hold it; liveMessageHashes
+// are the message hashes of the open chat's own events, without those read from histories.
 const _eventWindowsByRegistryKey = new Map();
 // The loads under way, which calls during one share.
 const _eventWindowLoads = new Map();
@@ -161,15 +162,50 @@ export function messageReadCheckOf(registryKey, recordHashes = readMessageHashSe
 }
 
 /**
- * messageReadCheckOf as the collection stands now, on a copy of its record's message hashes: a window read later adds
- * its hashes to the record's own set (markWindowExtracted), and this check does not see them. The windows its events
- * show are listed once and never added to.
+ * The record's message hashes of the open chat's own windows: every window on it but those a history owns
+ * (historyWindows). With no history, the record's own set, which a window read later adds to (markWindowExtracted).
+ */
+function liveRecordHashesOf(progress) {
+    const windows = progress.extractedWindows ?? NO_WINDOWS;
+    const historical = new Set(Object.values(progress.historyWindows ?? {}).flat());
+    if (historical.size === 0) return readMessageHashSetOf(windows);
+    return new Set(windows.filter(fingerprint => !historical.has(fingerprint)).flatMap(fingerprint => fingerprint.split(',')));
+}
+
+/**
+ * Whether a message of the open chat, by one of its hashes as a string, is in a window the collection read from that
+ * chat: messageReadCheckOf, leaving out the windows read from histories, on the record (historyWindows) and among those
+ * their events show. A history's messages count in its own chat, and a message the open chat shares with one, such as
+ * the greeting, would read as read here though the open chat's window holding it never was. Ghosting, lining up the
+ * numbering gap and auto-sync's marker ask about the open chat's messages, so they ask this; a run's window skip asks
+ * messageReadCheckOf, which also keeps a history's windows from being read twice.
+ *
+ * With a history on the record, the check is built from the record as it is when asked, and so does not see a window
+ * read later.
+ *
+ * @param {string} registryKey - The collection's registry key ("backend:id")
+ * @returns {(hash: string) => boolean}
+ */
+export function liveMessageReadCheckOf(registryKey) {
+    return liveCheckOn(registryKey, liveRecordHashesOf(readEventBaseProgress(registryKey)));
+}
+
+/** A live read check (liveMessageReadCheckOf) on these record hashes and the open chat's own event windows. */
+function liveCheckOn(registryKey, recordHashes) {
+    const eventHashes = _eventWindowsByRegistryKey.get(registryKey)?.liveMessageHashes;
+    return hash => recordHashes.has(hash) || Boolean(eventHashes?.has(hash));
+}
+
+/**
+ * liveMessageReadCheckOf as the collection stands now, on a copy of its record's message hashes: a window read later
+ * adds its hashes to the record's own set (markWindowExtracted), and this check does not see them. The windows its
+ * events show are listed once and never added to. Ghosting takes it, so it asks about the open chat's own messages.
  *
  * @param {string} registryKey - The collection's registry key ("backend:id")
  * @returns {(hash: string) => boolean}
  */
 export function messageReadCheckAsItStands(registryKey) {
-    return messageReadCheckOf(registryKey, new Set(readMessageHashSetOf(readEventBaseProgress(registryKey).extractedWindows ?? NO_WINDOWS)));
+    return liveCheckOn(registryKey, new Set(liveRecordHashesOf(readEventBaseProgress(registryKey))));
 }
 
 /**
@@ -659,7 +695,8 @@ export function capAutoSyncMarker(registryKey, messages, { windowSize, step, has
     const marker = getAutoSyncMarker(registryKey);
     const messageCount = messages.length;
     if (typeof marker !== 'number' || marker <= messageCount) return marker;
-    const isMessageRead = messageReadCheckOf(registryKey);
+    // The open chat's own windows: a history message it shares, such as the greeting, never counts as read here.
+    const isMessageRead = liveMessageReadCheckOf(registryKey);
     const earliestUnreadEnd = Math.max(0, messageCount - (windowSize + step - 1));
     let movedMarker = messageCount;
     while (movedMarker > earliestUnreadEnd && !isMessageKnown(hashFn(messages[movedMarker - 1]), isMessageRead)) movedMarker--;
@@ -1176,7 +1213,9 @@ async function _readEventWindows(registryKey, settings) {
     if ((_eventWindowGenerations.get(registryKey) ?? 0) !== generation) {
         return { isRead: false, problem: 'its windows were forgotten while its events were read' };
     }
-    const eventWindows = eventWindowsOf(items.map(item => item?.metadata ?? {}));
+    const payloads = items.map(item => item?.metadata ?? {});
+    // The open chat's own message hashes apart, for the checks that ask about its messages alone (liveMessageReadCheckOf).
+    const eventWindows = { ...eventWindowsOf(payloads), liveMessageHashes: eventWindowsOf(payloads.filter(payload => !isHistoryEvent(payload))).messageHashes };
     _eventWindowsByRegistryKey.set(registryKey, eventWindows);
     _trimWindowRecord(registryKey, eventWindows.fingerprints);
     return { isRead: true };

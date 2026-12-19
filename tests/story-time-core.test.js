@@ -126,6 +126,35 @@ describe('dates put right and filled in', () => {
         expect(timeOf(events, 'no witnesses')).toBeNull();
     });
 
+    it.each([['before 1970', '1500'], ['after 1970', '1999']])('puts a history with no date after the dated histories and before the chat, %s', (_, year) => {
+        const events = [
+            event('own-1', 0, `${year}-09-01T12:00:00`, { readAt: 1 }),
+            event('own-2', 10, `${year}-09-02T12:00:00`, { readAt: 2 }),
+            event('dated', 0, `${year}-03-01T12:00:00`, { history_id: 'march', readAt: 3 }),
+            event('undated-1', 0, null, { history_id: 'undated', readAt: 4 }),
+            event('undated-2', 10, null, { history_id: 'undated', readAt: 5 }),
+        ];
+        expect(ids(inStoryOrder(events))).toEqual(['dated', 'undated-1', 'undated-2', 'own-1', 'own-2']);
+        expect(timeOf(events, 'undated-1')).toBeNull();
+    });
+
+    it.each([['before 1970', '1500'], ['after 1970', '1999']])('puts the chat\'s own events with no date after every history, %s', (_, year) => {
+        const events = [
+            event('own-1', 0, null, { readAt: 1 }),
+            event('own-2', 10, null, { readAt: 2 }),
+            event('dated', 0, `${year}-03-01T12:00:00`, { history_id: 'march', readAt: 3 }),
+            event('undated', 0, null, { history_id: 'undated', readAt: 4 }),
+        ];
+        expect(ids(inStoryOrder(events))).toEqual(['dated', 'undated', 'own-1', 'own-2']);
+    });
+
+    it('gives an event of a source with no date no story time to keep as a place', () => {
+        const events = [event('dated', 0, '1999-03-01T12:00:00', { history_id: 'march' }), event('undated', 0, null, { history_id: 'undated', readAt: 2 })];
+        const numbering = storyNumberingOf(events);
+        expect(placesOfEvent(numbering.place(events[1])).storyTime).toBeNull();
+        expect(placesOfEvent(numbering.place(events[0])).storyTime).toEqual({ time: at('1999-03-01T12:00:00'), readAt: 1 });
+    });
+
     it('puts right a year that slipped, its day and month fitting the events around it', () => {
         expect(timeOf(july({ 12: event('slip', 120, '1524-07-13T12:00:00', { readAt: 12 }) }), 'slip')).toBe(at('1500-07-13T12:00:00'));
         // Several in a row, which still see the story's own year on both sides.

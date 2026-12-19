@@ -240,7 +240,7 @@ async function loadFiles(files) {
     try {
         const parsed = await Promise.all(files.map(async file => {
             const text = await file.text();
-            const { messages, metadata } = parseChatFile(text, fileExtension(file.name), { includeHidden: true });
+            const { messages, metadata } = parseChatFile(text, fileExtension(file.name), { isHistory: true });
             const expanded = storyMessagesOf(messages, metadata?.chat_metadata ?? {});
             if (!expanded.length) throw new Error(`${file.name} holds no messages.`);
             return { filename: file.name, archiveUUID: metadata?.chat_metadata?.integrity || await sha1Hex(text), messages: expanded };
@@ -750,7 +750,9 @@ async function runEventBaseBackfill({ source, startFromMessage, endAtMessage = n
 
         let result = null;
         if (source?.type === 'file') {
-            const messages = storyMessagesOf(source.messages || [], source.metadata?.chat_metadata ?? {}).filter(hasText);
+            // As read before history came: a file read into its own collection opens no summary, so a file read before
+            // keeps its message numbers and windows. Only a history read opens them (loadFiles).
+            const messages = (source.messages || []).filter(hasText);
             if (!messages.length) {
                 toastr.warning('The chat file holds no messages EventBase can read.', 'EventBase');
                 return null;

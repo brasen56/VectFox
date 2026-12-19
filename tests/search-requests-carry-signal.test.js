@@ -44,7 +44,7 @@ vi.mock('../src/features/eventbase/eventbase-chat-collections.js', () => ({
     NOT_IN_USE_REASON: { NO_CHAT: 'no-chat' }, collectionInUse: vi.fn(), noCollectionInUseText: vi.fn(() => null),
 }));
 vi.mock('../src/features/eventbase/eventbase-store.js', () => ({
-    loadEventWindows: vi.fn(), messageReadCheckAsItStands: vi.fn(), messageReadCheckOf: vi.fn(),
+    loadEventWindows: vi.fn(), messageReadCheckAsItStands: vi.fn(), liveMessageReadCheckOf: vi.fn(),
 }));
 
 const { extension_settings } = await import('../../../../extensions.js');

@@ -82,6 +82,16 @@ describe('chat files', () => {
         expect(chatCharacterName(log.messages, null)).toBe('Keeper');
     });
 
+    it('reads a file for its own collection as it always has: no chat ID from an export object, no fields beyond the message', () => {
+        const exported = JSON.stringify({ chat_metadata: { integrity: 'abc' }, chat: [{ name: 'A', mes: 'x', hash: 7, extra: { summary: true } }] });
+        const own = parseChatFile(exported, 'json');
+        expect(own.metadata).toEqual({ user_name: undefined, character_name: undefined });
+        expect(own.messages).toEqual([{ name: 'A', mes: 'x', is_user: false, send_date: undefined, reasoning: '' }]);
+        const history = parseChatFile(exported, 'json', { isHistory: true });
+        expect(history.metadata.chat_metadata).toEqual({ integrity: 'abc' });
+        expect(history.messages[0]).toMatchObject({ hash: 7, extra: { summary: true } });
+    });
+
     it('names an export\'s character from its file name', () => {
         expect(extractCharNameFromArchiveFilename('Harbor Keeper - 2026-04-14@15h56m11s.jsonl')).toBe('Harbor Keeper');
         expect(extractCharNameFromArchiveFilename('notes.txt')).toBe('notes');

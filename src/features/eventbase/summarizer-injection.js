@@ -28,7 +28,7 @@ import { chatMessages, openChatStoryOrder } from '../../shared/chat-messages.js'
 import { getBackend } from '../vector-backend/index.js';
 import { NOT_IN_USE_REASON, collectionInUse, noCollectionInUseText } from './eventbase-chat-collections.js';
 import { vectorDatabaseOf } from './eventbase-search.js';
-import { loadEventWindows, messageReadCheckAsItStands, messageReadCheckOf } from './eventbase-store.js';
+import { liveMessageReadCheckOf, loadEventWindows, messageReadCheckAsItStands } from './eventbase-store.js';
 import { ON_STEP_FAILURE, RunEndedError, STEP_KINDS } from '../../shared/timed-run.js';
 import { isMessageKnown, sourceMessageHashes } from './eventbase-message-hash.js';
 import { inChosenNumbers } from './story-time-core.js';
@@ -128,13 +128,13 @@ function worldInfoScanFloor() {
 
 /**
  * Which of the chat's messages are in memory for ghosting: each whose places in story order the collection has all
- * read, every story message by any of its hashes (sourceMessageHashes, messageReadCheckOf), so a summary is when every
+ * read, every story message by any of its hashes (sourceMessageHashes, liveMessageReadCheckOf), so a summary is when every
  * message it stands for is. A message whose words changed after it was read, by an edit or a swipe, reads as a new one;
  * markup rewritten in it, as a picture or a background re-rolled, changes nothing. A message with no text takes no
  * place, and is in memory as it is: taking it out saves nothing.
  * @param {{messages: object[], places: Array<{isSummary: boolean, start: number, end: number}>}} storyOrder - The open
  *   chat in story order (openChatStoryOrder)
- * @param {(hash: string) => boolean} isMessageRead - Whether the collection has read a message hash (messageReadCheckOf)
+ * @param {(hash: string) => boolean} isMessageRead - Whether the collection has read a message hash (liveMessageReadCheckOf)
  * @returns {boolean[]} For each of the chat's messages, in order
  */
 function chatMessagesInMemory(storyOrder, isMessageRead) {
@@ -298,7 +298,7 @@ export function applyGhosting(chat, settings, inUse = null, isMessageRead = null
     if (collection && Array.isArray(chat) && chat.length > 0) {
         // EventBase reads the story in story order, so the messages it read are mapped back to the chat.
         const storyOrder = openChatStoryOrder();
-        const isInMemory = chatMessagesInMemory(storyOrder, isMessageRead ?? messageReadCheckOf(collection.registryKey));
+        const isInMemory = chatMessagesInMemory(storyOrder, isMessageRead ?? liveMessageReadCheckOf(collection.registryKey));
         const chatIndices = chatIndicesOfPrompt(chat, chatMessages(), getContext()?.isToolCallingSupported?.() === true);
         const uncopiedCount = chatIndices.filter(chatIndex => chatIndex < 0).length;
         if (uncopiedCount > 0) {

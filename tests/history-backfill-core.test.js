@@ -23,8 +23,8 @@ describe('history files', () => {
         const hidden = { mes: 'Hidden story', is_system: true, extra: { inlineSummary: 'one', reasoning: 'date' } };
         const text = [metadata, hidden, { mes: 'Visible' }].map(JSON.stringify).join('\n');
         expect(parseChatFile(text, 'jsonl').messages).toHaveLength(1);
-        expect(parseChatFile(text, 'jsonl', { includeHidden: true })).toMatchObject({ metadata, messages: [hidden, { mes: 'Visible' }] });
-        expect(parseChatFile(JSON.stringify({ chat_metadata: metadata.chat_metadata, chat: [hidden] }), 'json', { includeHidden: true }).metadata.chat_metadata).toEqual(metadata.chat_metadata);
+        expect(parseChatFile(text, 'jsonl', { isHistory: true })).toMatchObject({ metadata, messages: [hidden, { mes: 'Visible' }] });
+        expect(parseChatFile(JSON.stringify({ chat_metadata: metadata.chat_metadata, chat: [hidden] }), 'json', { isHistory: true }).metadata.chat_metadata).toEqual(metadata.chat_metadata);
     });
 
     it.each([

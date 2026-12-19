@@ -47,7 +47,7 @@ vi.mock('../src/shared/collection-ids.js', () => ({
     resolveBackendForCollection: (id) => ({ backend: null, collectionId: id }),
 }));
 vi.mock('../src/features/eventbase/eventbase-store.js', () => ({
-    messageReadCheckOf: vi.fn(), messageReadCheckAsItStands: vi.fn(), loadEventWindows: vi.fn(),
+    liveMessageReadCheckOf: vi.fn(), messageReadCheckAsItStands: vi.fn(), loadEventWindows: vi.fn(),
 }));
 vi.mock('../src/features/eventbase/eventbase-chat-collections.js', () => ({
     NOT_IN_USE_REASON: { NO_CHAT: 'no-chat', NO_COLLECTION: 'no-collection', NONE_IN_USE: 'none-in-use' },
@@ -70,7 +70,7 @@ import { RunEndedError, runWithinTimeLimit, startTimedRun } from '../src/shared/
 import { resetRetrievalFailureNotifications } from '../src/shared/model-config-notifier.js';
 import { getSortedEntries, getWorldInfoSettings } from '../../../../world-info.js';
 import { getContext } from '../../../../extensions.js';
-import { loadEventWindows, messageReadCheckAsItStands, messageReadCheckOf } from '../src/features/eventbase/eventbase-store.js';
+import { loadEventWindows, messageReadCheckAsItStands, liveMessageReadCheckOf } from '../src/features/eventbase/eventbase-store.js';
 import { hashSourceMessage, sourceMessageHashes } from '../src/features/eventbase/eventbase-message-hash.js';
 import { openChatStoryOrder, setMessageSource } from '../src/shared/chat-messages.js';
 import { log } from '../src/sillytavern/log.js';
@@ -98,7 +98,7 @@ const promptOf = (chat, isToolCallingOn = false) => chat
 // EventBase read these messages: the store's read check knows each by its hash, as for a message in a window it read.
 const readMessagesAre = (messages) => {
     const readHashes = new Set(messages.map(message => String(hashSourceMessage(message))));
-    messageReadCheckOf.mockReturnValue(hash => readHashes.has(hash));
+    liveMessageReadCheckOf.mockReturnValue(hash => readHashes.has(hash));
     messageReadCheckAsItStands.mockReturnValue(hash => readHashes.has(hash));
 };
 // EventBase read the open chat's first `count` messages in story order.
@@ -359,7 +359,7 @@ describe('applyGhosting and the collection in use', () => {
 
     beforeEach(() => {
         globalThis.window = {};
-        messageReadCheckOf.mockReset();
+        liveMessageReadCheckOf.mockReset();
         messageReadCheckAsItStands.mockReset();
     });
 
@@ -371,7 +371,7 @@ describe('applyGhosting and the collection in use', () => {
         expect(applyGhosting(prompt, GHOSTING, IN_USE)).toEqual({ takenOutCount: 4, charsRemoved: 4 });
         expect(prompt.map(message => message.mes)).toEqual(['e', 'f']);
         expect(chat.map(message => message.mes)).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
-        expect(messageReadCheckOf).toHaveBeenCalledWith('k');
+        expect(liveMessageReadCheckOf).toHaveBeenCalledWith('k');
     });
 
     it('takes nothing out while the collection in use is paused, or none is in use, asking what was read of none', () => {
@@ -379,7 +379,7 @@ describe('applyGhosting and the collection in use', () => {
         expect(applyGhosting(promptOf(chatOf()), GHOSTING, paused)).toEqual({ takenOutCount: 0, charsRemoved: 0 });
         const none = { collection: null, reason: 'none-in-use', collections: [{ registryKey: 'k' }], lockedElsewhere: [] };
         expect(applyGhosting(promptOf(chatOf()), GHOSTING, none)).toEqual({ takenOutCount: 0, charsRemoved: 0 });
-        expect(messageReadCheckOf).not.toHaveBeenCalled();
+        expect(liveMessageReadCheckOf).not.toHaveBeenCalled();
     });
 
     it('takes out the messages EventBase read after Regenerate took the reply it read last out of the chat', () => {
@@ -417,7 +417,7 @@ describe('applyGhosting and the collection in use', () => {
             String(hashSourceMessage(chat[1])), String(hashSourceMessage({ ...chat[3], mes: pictureOf('lamp_2026-10-01.png') })),
             ...[chat[0], chat[2]].map(message => sourceMessageHashes(message).at(-1)),
         ]);
-        messageReadCheckOf.mockReturnValue(hash => readHashes.has(hash));
+        liveMessageReadCheckOf.mockReturnValue(hash => readHashes.has(hash));
         getContext.mockReturnValue({ chat });
         const prompt = promptOf(chat);
         expect(applyGhosting(prompt, GHOSTING, IN_USE).takenOutCount).toBe(4);
@@ -610,7 +610,7 @@ describe('applyGhosting in batches', () => {
 
     beforeEach(() => {
         globalThis.window = {};
-        messageReadCheckOf.mockReset();
+        liveMessageReadCheckOf.mockReset();
     });
 
     it('keeps the whole last prompt at the start of the next one between moves, and moves in whole batches', () => {

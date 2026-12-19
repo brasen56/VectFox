@@ -13,6 +13,7 @@ import {
     measureSharedPrefix,
     rankForkSourcesFromWindowRecords,
     collectSourceMessageHashes,
+    countLiveChunksBeforeSplit,
     selectChunksBeforeSplit,
     toBranchChunk,
     findEmbeddingMismatch,
@@ -142,6 +143,13 @@ describe('selecting the events to copy', () => {
 
     it('drops chunks that are not chat-window events', () => {
         expect(selectChunksBeforeSplit([{ metadata: {} }, eventChunk(0, 1, [])], 8)).toHaveLength(1);
+    });
+
+    it('counts only the chat\'s own events before the split as shared, though history is copied whatever the split', () => {
+        const history = eventChunk(0, 1, [901, 902], { history_id: 'old-chat' });
+        expect(selectChunksBeforeSplit([history], 0)).toEqual([history]);
+        expect(countLiveChunksBeforeSplit([history], 0)).toBe(0);
+        expect(countLiveChunksBeforeSplit([...parentChunks, history], 8)).toBe(5);
     });
 
     it('re-homes a copied event to the branch without changing the point', () => {

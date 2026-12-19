@@ -194,15 +194,44 @@ function storyTimesOf(readEvents) {
 const windowSizeOf = event => Math.max(1, (event.source_window_end ?? 0) - (event.source_window_start ?? 0) + 1) || 1;
 
 /**
+ * Where the events of a source none of whose events has a date go in the story, as the time they sort at and their rank
+ * among events of that time (0 for a dated event): a history after the dated histories, just before the chat's own
+ * story when that has dates; the chat's own events after every dated event, and after an undated history. The time is
+ * only where they sort: their `_storyTime` stays null, as nothing dates them.
+ *
+ * @param {string|null} historyId - The undated source: its history_id, or null for the chat's own events
+ * @param {Map<string|null, number[]>} datedTimesBySource - The times of each source that has dates, at least one
+ * @returns {{time: number, rank: number}}
+ */
+function placeOfUndatedSource(historyId, datedTimesBySource) {
+    let earliestOwn = Infinity;
+    let latestHistory = -Infinity;
+    let latest = -Infinity;
+    for (const [source, times] of datedTimesBySource) {
+        for (const time of times) {
+            if (time === null) continue;
+            latest = Math.max(latest, time);
+            if (source === null) earliestOwn = Math.min(earliestOwn, time);
+            else latestHistory = Math.max(latestHistory, time);
+        }
+    }
+    if (historyId === null) return { time: latest, rank: 2 };
+    return Number.isFinite(earliestOwn) ? { time: earliestOwn, rank: -1 } : { time: latestHistory, rank: 1 };
+}
+
+/**
  * A chat's numbers in story order. Events are put in order of their dates, the ones of one moment in the order they were
  * read. Each stretch of them from one window takes one number, as a window's events share theirs, and the numbers grow by
  * the messages the window holds. A window whose events lie apart in the story, as another read of the same scenes falls
  * between them, shares its messages out among its stretches. So an event never counts as earlier than one it follows.
+ * The chat's own events and each history take their undated events' dates from their own neighbours; a source with no
+ * date at all goes where placeOfUndatedSource puts it.
  *
  * @param {object[]} events - Every event of the collection
  * @returns {{length: number, place: (event: object) => object}|null} `length` is the story's, in these numbers, as a
- *   chat's length is in message numbers. `place` gives an event under its story numbers, with `_storyTime`; one stored
- *   since goes last, as a new scene does. Null when no event has a date, so message numbers stay
+ *   chat's length is in message numbers. `place` gives an event under its story numbers, with `_storyTime`, null for an
+ *   event of a source with no date; one stored since goes last, as a new scene does. Null when no event has a date, so
+ *   message numbers stay
  */
 export function storyNumberingOf(events) {
     if (!events.some(event => eventTimeOf(event) !== null)) return null;
@@ -217,12 +246,17 @@ export function storyNumberingOf(events) {
     }
     const timeByEvent = new Map();
     const tieOrder = new Map();
+    const datedTimesBySource = new Map();
+    const undatedSources = [];
     for (const [historyId, group] of groups) {
         if (historyId !== null) group.sort((a, b) => ((a.source_window_start ?? 0) - (b.source_window_start ?? 0))
             || (orderInWindowOf(a) - orderInWindowOf(b)) || ((a.created_at ?? 0) - (b.created_at ?? 0)));
         const groupTimes = storyTimesOf(group);
         group.forEach((event, index) => timeByEvent.set(event, groupTimes[index]));
+        if (groupTimes.every(time => time === null)) undatedSources.push(historyId);
+        else datedTimesBySource.set(historyId, groupTimes);
     }
+    const undatedPlaceBySource = new Map(undatedSources.map(historyId => [historyId, placeOfUndatedSource(historyId, datedTimesBySource)]));
     // Replace each history's read-order slots with its message-order events. This
     // keeps ties across sources stable without a non-transitive pairwise comparator.
     const nextInGroup = new Map();
@@ -232,9 +266,11 @@ export function storyNumberingOf(events) {
         tieOrder.set(groups.get(key)[index], place);
         nextInGroup.set(key, index + 1);
     });
-    const times = readEvents.map(event => timeByEvent.get(event));
-    const order = readEvents.map((event, place) => ({ event, place, time: times[place], window: readWindowOf(event) }))
-        .sort((a, b) => (a.time - b.time) || (tieOrder.get(a.event) - tieOrder.get(b.event)));
+    const order = readEvents.map((event) => {
+        const time = timeByEvent.get(event);
+        const undated = undatedPlaceBySource.get(event.history_id ?? null);
+        return { event, time, sortTime: undated?.time ?? time, rank: undated?.rank ?? 0, window: readWindowOf(event) };
+    }).sort((a, b) => (a.sortTime - b.sortTime) || (a.rank - b.rank) || (tieOrder.get(a.event) - tieOrder.get(b.event)));
 
     const stretches = [];
     const stretchCountOf = new Map();
@@ -306,13 +342,15 @@ export function withStoredNumbers(event) {
  * what lasts is the stored message number, and the date with when the event was read.
  *
  * @param {object} event - As stored, or under its story numbers
- * @returns {{sortKey: number, storyTime: {time: number, readAt: number}|null}} storyTime only under its story numbers
+ * @returns {{sortKey: number, storyTime: {time: number, readAt: number}|null}} storyTime only under its story numbers,
+ *   and only with a date: an event of a source with none keeps the message number alone
  */
 export function placesOfEvent(event) {
     const stored = withStoredNumbers(event);
+    const isDated = isUnderStoryNumbers(event) && typeof event._storyTime === 'number';
     return {
         sortKey: timelineValueOf(stored),
-        storyTime: isUnderStoryNumbers(event) ? { time: event._storyTime, readAt: event.created_at ?? 0 } : null,
+        storyTime: isDated ? { time: event._storyTime, readAt: event.created_at ?? 0 } : null,
     };
 }
 

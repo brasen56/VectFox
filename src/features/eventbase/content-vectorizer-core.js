@@ -165,10 +165,14 @@ export const fileExtension = name => String(name).split('.').pop().toLowerCase()
 
 // ── Chat files ──────────────────────────────────────────────────────────────────────────────────────────
 
-/** One message of a chat file, as EventBase reads it: its speaker, words, side and date, and the reasoning that may date it. */
-function chatMessageOf(entry, fallbackName) {
+/**
+ * One message of a chat file, as EventBase reads it: its speaker, words, side and date, and the reasoning that may date
+ * it. A history read keeps the whole entry too, as the message sources read its `extra` and an archived placeholder its
+ * `hashes`; a read into the file's own collection keeps only these, so its messages hash as they always have.
+ */
+function chatMessageOf(entry, fallbackName, isHistory = false) {
     return {
-        ...entry,
+        ...(isHistory ? entry : {}),
         name: entry.name || fallbackName || (entry.is_user ? 'User' : 'Assistant'),
         mes: entry.mes || entry.text || entry.content || '',
         is_user: entry.is_user || false,
@@ -182,31 +186,37 @@ function chatMessageOf(entry, fallbackName) {
  * object or single message, or a .txt log of "Name: words" lines, else one block of text. System messages are left out.
  * Throws on a file that does not parse.
  *
+ * A history read (isHistory) keeps hidden story messages, archived placeholders for its preflight, each entry whole
+ * (chatMessageOf), and an export object's chat_metadata, which names its chat and holds what its summaries stand for.
+ * A read into the file's own collection gets what it always got, so a file read before reads into the same archive
+ * collection, under the same message hashes.
+ *
  * @param {string} text
  * @param {string} extension - jsonl, json or txt
- * @param {{includeHidden?: boolean}} [options] - History keeps hidden story messages and archived placeholders for preflight
+ * @param {{isHistory?: boolean}} [options]
  * @returns {{messages: object[], metadata: object|null}}
  */
-export function parseChatFile(text, extension, { includeHidden = false } = {}) {
-    const readable = entry => entry && (includeHidden || !entry.is_system)
-        && (entry.mes || entry.text || entry.content || (includeHidden && isArchivedMessage(entry)));
+export function parseChatFile(text, extension, { isHistory = false } = {}) {
+    const readable = entry => entry && (isHistory || !entry.is_system)
+        && (entry.mes || entry.text || entry.content || (isHistory && isArchivedMessage(entry)));
+    const messageOf = (entry, fallbackName) => chatMessageOf(entry, fallbackName, isHistory);
     if (extension === 'jsonl') {
         const lines = text.split('\n').filter(line => line.trim()).map(line => JSON.parse(line));
         const first = lines[0];
         const metadata = first && (first.chat_metadata || first.user_name || first.character_name) ? first : null;
         const entries = metadata ? lines.slice(1) : lines;
-        return { messages: entries.filter(readable).map(entry => chatMessageOf(entry)), metadata };
+        return { messages: entries.filter(readable).map(entry => messageOf(entry)), metadata };
     }
     if (extension === 'json') {
         const data = JSON.parse(text);
-        if (Array.isArray(data)) return { messages: data.filter(readable).map(entry => chatMessageOf(entry)), metadata: null };
+        if (Array.isArray(data)) return { messages: data.filter(readable).map(entry => messageOf(entry)), metadata: null };
         if (data.chat || data.messages) {
             return {
-                messages: (data.chat || data.messages).filter(readable).map(entry => chatMessageOf(entry)),
-                metadata: { user_name: data.user_name, character_name: data.character_name, chat_metadata: data.chat_metadata },
+                messages: (data.chat || data.messages).filter(readable).map(entry => messageOf(entry)),
+                metadata: { user_name: data.user_name, character_name: data.character_name, ...(isHistory ? { chat_metadata: data.chat_metadata } : {}) },
             };
         }
-        return { messages: readable(data) ? [chatMessageOf(data, 'Message')] : [], metadata: null };
+        return { messages: readable(data) ? [messageOf(data, 'Message')] : [], metadata: null };
     }
     const lines = [...text.matchAll(/^(.+?):\s*(.+)$/gm)];
     if (lines.length > 2) {

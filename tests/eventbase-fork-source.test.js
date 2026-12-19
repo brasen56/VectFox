@@ -116,4 +116,19 @@ describe("a branch chat's fork source", () => {
             problem: null,
         });
     });
+
+    it('passes over a locked collection that shares no message, though its history would be copied whatever the split', async () => {
+        host.windows = {};
+        const OTHER = 'vf_eventbase_qdrant_wren_keeper_9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
+        host.lockedToBranch = [`qdrant:${OTHER}`, `qdrant:${PARENT_LATER}`];
+        host.chunks = {
+            [OTHER]: [{ metadata: { history_id: 'old-chat', source_message_hashes: [901, 902], source_window_end: 1 } }],
+            [PARENT_LATER]: [{ metadata: { source_message_hashes: [101, 102], source_window_end: 1 } }],
+        };
+        await expect(findEventBaseForkSource(SETTINGS)).resolves.toMatchObject({
+            source: { origin: 'locked-collection', collectionId: PARENT_LATER, sharedPrefixLength: 2 },
+        });
+        host.lockedToBranch = [`qdrant:${OTHER}`];
+        await expect(findEventBaseForkSource(SETTINGS)).resolves.toEqual({ source: null, problem: null });
+    });
 });

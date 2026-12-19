@@ -170,6 +170,7 @@ const { choicePopup, confirmPopup, closePanelPopup, noticePopup } = await import
 const { saveSettingsDebounced } = await import('../src/sillytavern/settings.js');
 const { describeReadingAgain, finishReadingAgain } = await import('../src/features/eventbase/eventbase-read-again.js');
 const { readAgainConfirmLines } = await import('../src/features/eventbase/eventbase-read-again-core.js');
+const { setMessageSource } = await import('../src/shared/chat-messages.js');
 
 const $id = id => document.getElementById(id);
 const page = () => $id('vectfox_cv_page_chat');
@@ -421,6 +422,22 @@ describe('a chat file', () => {
         expect(runEventBaseIngestion.mock.calls[1][0]).toMatchObject({ startFromMessage: 3 });
         expect(runEventBaseIngestion.mock.calls[1][0].messages).toHaveLength(4);
         expect(runEventBaseOnOpenChat).not.toHaveBeenCalled();
+    });
+
+    it('opens no summary in a file read into its own collection, so a file read before keeps its message numbers', async () => {
+        // A message source that would answer the file's second message as a summary of two.
+        setMessageSource(message => (message.mes === 'Open it.' ? { owner: 'summarizer', originals: [{ name: 'Rook', mes: 'Open' }, { name: 'Rook', mes: 'it.' }] } : null));
+        try {
+            openContentVectorizer();
+            dropOn($id('vectfox_cv_chat_source_card'), fileOf('harbor.jsonl', chatFile));
+            await vi.waitFor(() => expect(fileRegion().textContent).toContain('harbor.jsonl'));
+            actionOn('resume').click();
+            await vi.waitFor(() => expect(runEventBaseIngestion).toHaveBeenCalledTimes(1));
+            expect(runEventBaseIngestion.mock.calls[0][0].messages.map(message => message.mes))
+                .toEqual(['The gate is shut.', 'Open it.', 'It opens.', 'Go in.']);
+        } finally {
+            setMessageSource(null);
+        }
     });
 
     it("asks before reading a file EventBase has read again, a window read again replacing its events, at the dialog's window size", async () => {

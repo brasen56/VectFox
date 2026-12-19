@@ -99,7 +99,7 @@ describe('history confirmation', () => {
         const entries = [{ mes: 'Before' }, { archived: true, hashes: [123] }, { mes: 'After' }];
         const text = format === 'jsonl' ? [{ chat_metadata: { integrity: 'old' } }, ...entries].map(JSON.stringify).join('\n')
             : JSON.stringify(format === 'array' ? entries : { [format]: entries });
-        const parsed = parseChatFile(text, format === 'jsonl' ? 'jsonl' : 'json', { includeHidden: true });
+        const parsed = parseChatFile(text, format === 'jsonl' ? 'jsonl' : 'json', { isHistory: true });
         const messages = storyOrderOf(parsed.messages, { chatMetadata: parsed.metadata?.chat_metadata ?? {} }).messages;
         expect(messages).toHaveLength(3);
         expect(messages[1]).toMatchObject(entries[1]);

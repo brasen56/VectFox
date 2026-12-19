@@ -16,17 +16,18 @@ import { NUMBERING_GAP_KEY, numberingGapOf } from '../../shared/chat-messages-co
 import { isVectorizeRunGoingOn } from './content-vectorizer.js';
 import { isAutoSyncGoingOn, setAutoSyncStartPoint } from './eventbase-chat-sync.js';
 import { isMessageKnown, sourceMessageHashes } from './eventbase-message-hash.js';
-import { loadEventWindows, messageReadCheckOf } from './eventbase-store.js';
+import { liveMessageReadCheckOf, loadEventWindows } from './eventbase-store.js';
 import { getChatAutoSyncStatus } from './eventbase-workflow.js';
 import { numberingGapsIn, planNumberingGap, planNumberingGapRemoval } from './numbering-gap-core.js';
 
 /**
- * Whether EventBase read a message into a collection: any of its hashes on the window record or in the events loaded.
+ * Whether EventBase read a message of the open chat into a collection: any of its hashes on the window record or in the
+ * events loaded, those read from histories left out, whose messages are numbered in their own chats.
  * @param {string} registryKey
  * @returns {(message: object) => boolean}
  */
 function readCheckOf(registryKey) {
-    const isHashRead = messageReadCheckOf(registryKey);
+    const isHashRead = liveMessageReadCheckOf(registryKey);
     return message => isMessageKnown(sourceMessageHashes(message), isHashRead);
 }
 

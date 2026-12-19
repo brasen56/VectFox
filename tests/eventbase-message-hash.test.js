@@ -41,8 +41,8 @@ import { extension_settings } from '../../../../extensions.js';
 import { hashSourceMessage, isMessageKnown, sourceMessageHashes } from '../src/features/eventbase/eventbase-message-hash.js';
 import { windowFingerprint, windowFingerprintsOf } from '../src/features/eventbase/eventbase-window-record-core.js';
 import {
-    capAutoSyncMarker, countUnreadMessages, isWindowAlreadyExtracted, loadEventWindows, markWindowExtracted, messageReadCheckAsItStands,
-    messageReadCheckOf, readEventBaseProgress, writeEventBaseProgress,
+    capAutoSyncMarker, countUnreadMessages, isWindowAlreadyExtracted, liveMessageReadCheckOf, loadEventWindows, markWindowExtracted,
+    messageReadCheckAsItStands, messageReadCheckOf, readEventBaseProgress, writeEventBaseProgress,
 } from '../src/features/eventbase/eventbase-store.js';
 
 /** The hash earlier versions of VectFox recorded: djb2 of "name:" and the message's whole text, trimmed. */
@@ -163,6 +163,35 @@ describe('a message read before', () => {
         expect(isMessageKnown(sourceMessageHashes(reply), asItStood)).toBe(false);
         expect(isMessageKnown(sourceMessageHashes(reply), live)).toBe(true);
         expect(isMessageKnown(sourceMessageHashes(reply), messageReadCheckAsItStands(registryKey))).toBe(true);
+    });
+
+    it("counts a message a history shares with the open chat as read for a run's window skip, but not for the open chat's own checks", async () => {
+        const greeting = { name: 'Keeper', mes: 'Welcome to the harbor.' };
+        const oldReply = { name: 'Wren', mes: 'An old evening.' };
+        const ownReply = { name: 'Wren', mes: 'A new evening.' };
+        const historyWindow = windowFingerprint([hashSourceMessage(greeting), hashSourceMessage(oldReply)]);
+        const unshown = windowFingerprint([hashSourceMessage({ name: 'Keeper', mes: 'Failed, unshown.' })]);
+        const greetingHashes = sourceMessageHashes(greeting);
+
+        // On the record: a history owns the window that holds the greeting.
+        const onRecord = freshRegistryKey();
+        writeEventBaseProgress(onRecord, { extractedWindows: [historyWindow, unshown], historyWindows: { 'old-chat': [historyWindow, unshown] } });
+        expect(countUnreadMessages([greetingHashes], onRecord)).toBe(0);
+        expect(isMessageKnown(greetingHashes, liveMessageReadCheckOf(onRecord))).toBe(false);
+        expect(isMessageKnown(greetingHashes, messageReadCheckAsItStands(onRecord))).toBe(false);
+        writeEventBaseProgress(onRecord, { autoSyncStartMarker: 9 });
+        expect(capAutoSyncMarker(onRecord, [greeting, ownReply], { windowSize: 2, step: 2, hashFn: sourceMessageHashes })).toBe(0);
+
+        // Shown by events: a history event holds the greeting, an event of the open chat its own reply.
+        const shown = freshRegistryKey();
+        backend.listChunks.mockResolvedValue({ items: [
+            { hash: 1, text: 'old', metadata: { eventbase: true, history_id: 'old-chat', source_message_hashes: [hashSourceMessage(greeting), hashSourceMessage(oldReply)] } },
+            { hash: 2, text: 'new', metadata: { eventbase: true, source_message_hashes: [hashSourceMessage(ownReply)] } },
+        ], total: 2, hasMore: false });
+        await loadEventWindows(shown, { vector_backend: 'qdrant' });
+        expect(isMessageKnown(greetingHashes, messageReadCheckOf(shown))).toBe(true);
+        expect(isMessageKnown(greetingHashes, liveMessageReadCheckOf(shown))).toBe(false);
+        expect(isMessageKnown(sourceMessageHashes(ownReply), liveMessageReadCheckOf(shown))).toBe(true);
     });
 
     it("keeps auto-sync's marker where the record of whole-text hashes says reading ended", () => {

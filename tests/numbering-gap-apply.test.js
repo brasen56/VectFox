@@ -27,7 +27,7 @@ vi.mock('../src/features/eventbase/eventbase-chat-sync.js', () => ({
 }));
 vi.mock('../src/features/eventbase/eventbase-store.js', () => ({
     loadEventWindows: async () => ({ isRead: true }),
-    messageReadCheckOf: () => hash => state.readHashes.has(hash),
+    liveMessageReadCheckOf: () => hash => state.readHashes.has(hash),
 }));
 vi.mock('../src/features/eventbase/eventbase-workflow.js', () => ({
     getChatAutoSyncStatus: async () => ({ registryKey: 'qdrant:chat', vectorizationTip: state.tip, markerValue: state.marker }),

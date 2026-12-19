@@ -35,6 +35,7 @@ import {
     measureSharedPrefix,
     rankForkSourcesFromWindowRecords,
     collectSourceMessageHashes,
+    countLiveChunksBeforeSplit,
     selectChunksBeforeSplit,
     toBranchChunk,
     findEmbeddingMismatch,
@@ -120,7 +121,9 @@ export async function findEventBaseForkSource(settings) {
         if (lockBackend && lockBackend !== backend) continue;
         const chunks = await fetchPortableChunks(collectionId, settings);
         const sharedPrefixLength = measureSharedPrefix(branchHashes, collectSourceMessageHashes(chunks));
-        const copyableCount = selectChunksBeforeSplit(chunks, sharedPrefixLength).length;
+        // Only the chat's own events before the split show that this collection holds the branch's opening: its
+        // history is copied whatever the split, so a collection sharing no message would otherwise qualify.
+        const copyableCount = countLiveChunksBeforeSplit(chunks, sharedPrefixLength);
         log.lifecycle(`[EventBase][fork] locked collection ${collectionId}: shares ${sharedPrefixLength}/${messages.length} messages, ${copyableCount}/${chunks.length} events before the split`);
         if (copyableCount === 0) continue;
         return {
